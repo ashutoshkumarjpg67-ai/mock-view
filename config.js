@@ -6,10 +6,10 @@
 // Until then the app runs in Local Mode: login + data stay on this device.
 window.APP_CONFIG = {
   APP_NAME: "Mock View",
-  TAGLINE: "by Target Academy • SSC • Railway • Bihar Police",
+  TAGLINE: "by Target Academy • All Government Exams",
   ADMIN_EMAIL: "ashutoshkumarjpg67@gmail.com",
   SUPABASE_URL: "",
   SUPABASE_ANON_KEY: "",
   ALLOW_SIGNUP: true,
-  VERSION: "1.0.0"
+  VERSION: "2.0.0"
 };

@@ -90,15 +90,54 @@ const topicsOf=sid=>content.topics.filter(t=>t.section_id===sid);
 const questionsOf=tid=>content.questions.filter(q=>q.topic_id===tid);
 const sectionQCount=sid=>topicsOf(sid).reduce((n,t)=>n+questionsOf(t.id).length,0);
 
+const CATEGORIES=[
+ {slug:"ssc",name:"SSC",icon:"landmark",cls:"ex-ssc",exams:["SSC CGL","SSC CHSL","SSC MTS","SSC GD","SSC CPO","SSC Stenographer"]},
+ {slug:"railway",name:"Railway",icon:"train",cls:"ex-rail",exams:["NTPC","Group D","ALP","Technician"]},
+ {slug:"banking",name:"Banking",icon:"award",cls:"ex-bank",exams:["IBPS PO","IBPS Clerk","SBI PO","SBI Clerk","RRB"]},
+ {slug:"defence",name:"Defence",icon:"shield",cls:"ex-def",exams:["NDA","CDS","AFCAT","Agniveer"]},
+ {slug:"police",name:"Police",icon:"shield",cls:"ex-police",exams:["SSC GD","State Police","Bihar Police","SI Examinations"]},
+ {slug:"upsc",name:"UPSC",icon:"globe",cls:"ex-upsc",exams:["Civil Services","CAPF","CDS"]},
+ {slug:"state-psc",name:"State PSC",icon:"layers",cls:"ex-psc",exams:["BPSC","UPPSC","MPPSC","Other State PSC"]},
+ {slug:"teaching",name:"Teaching",icon:"book",cls:"ex-teach",exams:["CTET","State TET","Other Teaching"]}
+];
+const catMeta=name=>CATEGORIES.find(c=>c.name===name)||{icon:"target",cls:"ex-book"};
+const categories=()=>content.sections.filter(x=>x.kind==="category");
+const examsOf=catId=>content.sections.filter(x=>x.kind==="job"&&x.parent_id===catId);
+const slugify=n=>n.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+/* Add missing categories/sub-exams (structure only, no invented content)
+   and attach legacy SSC/Railway/Bihar Police sections to their category.
+   Idempotent; existing subjects/questions/attempts are untouched. */
+function ensureCategories(){
+  let changed=false;
+  for(const cat of CATEGORIES){
+    let c=content.sections.find(x=>x.kind==="category"&&x.name===cat.name);
+    if(!c){c={id:"cat-"+cat.slug,kind:"category",name:cat.name,publication_id:null,parent_id:null};
+      content.sections.push(c);changed=true;}
+    for(const ex of cat.exams){
+      const exists=content.sections.some(x=>x.kind==="job"&&x.parent_id===c.id&&x.name===ex);
+      if(!exists){content.sections.push({id:"exam-"+cat.slug+"-"+slugify(ex),kind:"job",name:ex,
+        publication_id:null,parent_id:c.id});changed=true;}
+    }
+  }
+  const legacy={SSC:"SSC",Railway:"Railway","Bihar Police":"Police"};
+  for(const [name,catName] of Object.entries(legacy)){
+    const sec=content.sections.find(x=>x.kind==="job"&&x.name===name&&!x.parent_id);
+    const cat=content.sections.find(x=>x.kind==="category"&&x.name===catName);
+    if(sec&&cat){sec.parent_id=cat.id;changed=true;}
+  }
+  return changed;
+}
 function seedContent(){
   const pubs=[{id:uid(),name:"Khan Sir Publication"}];
   const subjects=["Maths","Reasoning","English","GK / GS"];
   const sections=[],topics=[];
   for(const job of ["SSC","Railway","Bihar Police"]){
-    const s={id:uid(),kind:"job",name:job,publication_id:null};sections.push(s);
+    const s={id:uid(),kind:"job",name:job,publication_id:null,parent_id:null};sections.push(s);
     for(const sub of subjects)topics.push({id:uid(),section_id:s.id,name:sub});
   }
-  return {publications:pubs,sections,topics,questions:[]};
+  const c={publications:pubs,sections,topics,questions:[]};
+  const keep=content;content=c;ensureCategories();content=keep;
+  return c;
 }
 
 /* ---------------- Supabase REST (cloud mode) ---------------- */
@@ -198,6 +237,7 @@ const local={
   async loadAll(){
     content=(await idb.get("content"))||null;
     if(!content){content=seedContent();await idb.set("content",content);}
+    else if(ensureCategories())await idb.set("content",content);
     mine=(await idb.get("mine:"+me.email))||{attempts:[],bookmarks:[]};
   },
   async saveContent(){await idb.set("content",content);},
@@ -225,14 +265,66 @@ function closeModal(){$("#modalRoot").innerHTML="";}
 function confirmBox(title,body,okLabel){
   return new Promise(res=>{
     modal("<h3>"+esc(title)+"</h3><p class='muted'>"+esc(body)+"</p>"+
-      "<div class='row' style='margin-top:20px'><button class='btn ghost' id='cfNo' style='flex:1'>Cancel</button>"+
-      "<button class='btn gold' id='cfYes' style='flex:1'>"+esc(okLabel||"Yes")+"</button></div>");
+      "<div class='row' style='margin-top:20px'><button class='btn btn-ghost' id='cfNo' style='flex:1'>Cancel</button>"+
+      "<button class='btn btn-accent' id='cfYes' style='flex:1'>"+esc(okLabel||"Yes")+"</button></div>");
     $("#cfNo").onclick=()=>{closeModal();res(false);};
     $("#cfYes").onclick=()=>{closeModal();res(true);};
   });
 }
-const ICONS={SSC:"🏛️",Railway:"🚆","Bihar Police":"👮"};
-const iconFor=name=>ICONS[name]||"📚";
+/* ---- inline SVG icon set: one family, one stroke weight ---- */
+const PATHS={
+ home:'<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>',
+ history:'<path d="M3.5 12a8.5 8.5 0 1 1 2.5 6"/><path d="M3.5 12H8M3.5 12l-.5-4.5"/><path d="M12 7.5V12l3 2"/>',
+ bookmark:'<path d="M6.5 3.5h11V21L12 16.5 6.5 21z"/>',
+ settings:'<circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/>',
+ bell:'<path d="M6 16v-5a6 6 0 0 1 12 0v5l1.5 3h-15z"/><path d="M10 21a2.2 2.2 0 0 0 4 0"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.6-4.6"/>',
+ target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
+ book:'<path d="M5 3.5h13A1.5 1.5 0 0 1 19.5 5v15.5H7A2.5 2.5 0 0 1 4.5 18V5A1.5 1.5 0 0 1 5 3.5z"/><path d="M4.5 18A2.5 2.5 0 0 1 7 15.5h12.5"/>',
+ train:'<rect x="5" y="3" width="14" height="13" rx="3"/><path d="M5 10h14"/><circle cx="9" cy="13.2" r=".6" fill="currentColor"/><circle cx="15" cy="13.2" r=".6" fill="currentColor"/><path d="m8 20-2.5 2M16 20l2.5 2M8.5 16 7 20h10l-1.5-4"/>',
+ shield:'<path d="M12 3 5 5.5v5c0 4.8 3 8.3 7 10 4-1.7 7-5.2 7-10v-5z"/><path d="m9 11.5 2.2 2.2L15.5 9.5"/>',
+ landmark:'<path d="M3 21h18M4.5 18h15M12 3 3.5 8h17z"/><path d="M6 11v5M10 11v5M14 11v5M18 11v5"/>',
+ calc:'<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8.5 7h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 15.5h.01M12 15.5h.01M15.5 15.5h.01" stroke-width="2.6"/>',
+ puzzle:'<path d="M9 4a2.5 2.5 0 1 1 5 0h4v5a2.5 2.5 0 1 0 0 5v6h-5a2.5 2.5 0 1 1-5 0H4v-5a2.5 2.5 0 1 0 0-5V4z"/>',
+ lang:'<path d="M4 6h9M8.5 4v2c0 4-2.5 7.5-5.5 9.5M6 10c1.5 2.8 4 5 7 6"/><path d="m13 20 4.5-9L22 20M14.8 16.5h5.4"/>',
+ globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.7 2.6 4 5.7 4 9s-1.3 6.4-4 9c-2.7-2.6-4-5.7-4-9s1.3-6.4 4-9z"/>',
+ play:'<path d="M7 4.5v15l13-7.5z"/>',
+ check:'<path d="m4.5 12.5 5 5L19.5 7"/>',
+ x:'<path d="M6 6l12 12M18 6 6 18"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>',
+ chart:'<path d="M4 20V10M10 20V4M16 20v-8M22 20H2"/>',
+ flame:'<path d="M12 3c1 3.5-3.5 5-3.5 9a3.5 3.5 0 0 0 7 0c0-1.5-.8-2.5-1.5-3.5 2 1.2 3.5 3.2 3.5 5.5a5.5 5.5 0 0 1-11 0C6.5 8.5 11 6.5 12 3z"/>',
+ trophy:'<path d="M7 4h10v5a5 5 0 0 1-10 0z"/><path d="M7 5H4a3 3 0 0 0 3.2 4M17 5h3a3 3 0 0 1-3.2 4M12 14v3M8.5 20h7M10 17h4l.7 3H9.3z"/>',
+ note:'<path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M9 12h6M9 16h6"/>',
+ logout:'<path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3"/><path d="m16 17 5-5-5-5M21 12H9"/>',
+ download:'<path d="M12 4v11m0 0 4.5-4.5M12 15 7.5 10.5M4.5 20h15"/>',
+ chevR:'<path d="m9 5 7 7-7 7"/>',
+ chevL:'<path d="m15 5-7 7 7 7"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ zap:'<path d="M13 2.5 4.5 13.5H11L9.5 21.5 19 10h-6.5z"/>',
+ layers:'<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
+ calendar:'<rect x="3.5" y="5" width="17" height="16" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
+ award:'<circle cx="12" cy="9" r="6"/><path d="m8.5 14-2 7 5.5-3 5.5 3-2-7"/>',
+ flag:'<path d="M5 21V4"/><path d="M5 4.5c4-2 7 2 12 0v8c-5 2-8-2-12 0"/>',
+ eye:'<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>'
+};
+const ic=(n,cls)=>'<svg class="ic '+(cls||"")+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(PATHS[n]||PATHS.book)+"</svg>";
+const EXAM_META={SSC:{icon:"landmark",cls:"ex-ssc"},Railway:{icon:"train",cls:"ex-rail"},"Bihar Police":{icon:"shield",cls:"ex-police"}};
+const SUBJECT_META={Maths:{icon:"calc",cls:"sb-maths"},Reasoning:{icon:"puzzle",cls:"sb-reason"},English:{icon:"lang",cls:"sb-eng"},"GK / GS":{icon:"globe",cls:"sb-gk"}};
+const iconFor=name=>(EXAM_META[name]?ic(EXAM_META[name].icon):ic("book"));
+const examCls=name=>(EXAM_META[name]||{}).cls||"ex-book";
+const prettyName=()=>{if(me&&me.email.toLowerCase()===ADMIN_EMAIL)return "Ashutosh";
+  const p=(me.email||"").split("@")[0].replace(/[0-9]+$/,"").replace(/(jpg|jpeg|png)$/i,"").replace(/[._-]+/g," ").trim();
+  const name=p?p.split(" ").map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" "):"विद्यार्थी";
+  return name.length>16?name.slice(0,16)+"…":name;};
+function countUps(root){(root||document).querySelectorAll("[data-count]").forEach(el=>{
+  const target=parseFloat(el.dataset.count)||0,suf=el.dataset.suffix||"";
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches){el.textContent=target+suf;return;}
+  const t0=performance.now(),dur=750;
+  const step=t=>{const k=Math.min(1,(t-t0)/dur),e=1-Math.pow(1-k,3);
+    el.textContent=Math.round(target*e)+suf;if(k<1)requestAnimationFrame(step);};
+  requestAnimationFrame(step);});}
 const pubName=id=>{const p=content.publications.find(x=>x.id===id);return p?p.name:"";};
 function prepPct(sectionName){
   const a=mine.attempts.filter(x=>x.section_name===sectionName);
@@ -254,25 +346,29 @@ let authMode="in";
 function renderAuth(msg,ok){
   document.title=CFG.APP_NAME||"Mock Test";
   $("#app").innerHTML=
-  '<div class="auth"><img class="logo" src="icon.svg" alt="">'+
-  "<h1>"+esc(CFG.APP_NAME||"Mock View")+"</h1>"+
-  '<div class="tag">'+esc(CFG.TAGLINE||"")+"</div>"+
-  '<div class="auth-card"><h2>'+(authMode==="in"?"Welcome back":authMode==="up"?"Create your account":"Reset password")+"</h2>"+
+  '<div class="auth"><div class="auth-hero"><div class="auth-brand"><img class="logo" src="icon.svg" alt="">'+
+  "<div><h1>"+esc(CFG.APP_NAME||"Mock View")+"</h1>"+
+  '<div class="tag">'+esc(CFG.TAGLINE||"")+"</div></div></div>"+
+   '<div class="auth-points">'+
+  '<div>'+ic("target")+'<div><b>All Government Exams</b><span>SSC, Railway, Banking, Defence, Police, UPSC, State PSC, Teaching</span></div></div>'+
+  '<div>'+ic("book")+'<div><b>Book-wise Practice</b><span>Publication → Book → Chapter</span></div></div>'+
+  '<div>'+ic("chart")+'<div><b>Result Analysis</b><span>Accuracy, mistakes notebook, history</span></div></div></div></div>'+
+  '<div class="auth-main"><div class="auth-card"><h2>'+(authMode==="in"?"Welcome back":authMode==="up"?"Create your account":"Reset password")+"</h2>"+
   '<p class="muted small" style="margin:4px 0 0">'+(authMode==="in"?"Sign in to continue your preparation.":authMode==="up"?"One account for your tests, history and bookmarks.":"Enter your email and we will send a reset link.")+"</p>"+
-  '<label>Email</label><input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com">'+
-  (authMode==="reset"?"":'<label>Password</label><input id="auPass" type="password" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••">')+
+  '<label>Email</label><div class="field">'+ic("eye")+'<input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>'+
+  (authMode==="reset"?"":'<label>Password</label><div class="field">'+ic("shield")+'<input id="auPass" type="password" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••"></div>')+
   (msg?'<div class="'+(ok?"okmsg":"err")+'">'+esc(msg)+"</div>":"")+
-  '<button class="btn gold block" id="auGo" style="margin-top:22px">'+(authMode==="in"?"Sign In":authMode==="up"?"Create Account":"Send Reset Link")+"</button>"+
+  '<button class="btn btn-primary block" id="auGo" style="margin-top:22px">'+(authMode==="in"?"Sign In":authMode==="up"?"Create Account":"Send Reset Link")+"</button>"+
   (authMode==="in"?'<div class="switch"><button id="auForgot">Forgot password?</button></div>':"")+
   (CFG.ALLOW_SIGNUP!==false?'<div class="switch">'+(authMode==="in"?'New here? <button id="auSwitch">Create account</button>':'Already have an account? <button id="auSwitch">Sign in</button>')+"</div>":"")+
-  "</div>"+
-  '<div class="note">'+(CLOUD?"Your data is stored securely in the cloud and synced across devices.":"Local Mode: your account and data are stored on this device until cloud setup is complete.")+"</div></div>";
+  '<div class="note">'+(CLOUD?"Your data is stored securely in the cloud and synced across devices.":"Local Mode: your account and data are stored on this device until cloud setup is complete.")+"</div>"+
+  "</div></div></div>";
   const go=async()=>{
     const email=$("#auEmail").value.trim().toLowerCase();
     const pass=authMode==="reset"?"":$("#auPass").value;
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return renderAuth("Please enter a valid email address.");
     if(authMode!=="reset"&&pass.length<6)return renderAuth("Password must be at least 6 characters.");
-    const btn=$("#auGo");btn.disabled=true;btn.textContent="Please wait…";
+    const btn=$("#auGo");btn.disabled=true;btn.innerHTML='<span class="spinner"></span> Please wait…';
     try{
       if(authMode==="reset"){
         if(!CLOUD)throw new Error("Password reset by email needs cloud setup. In Local Mode, sign in on this device or create a new account.");
@@ -303,16 +399,23 @@ async function signOut(){
 /* ---------------- shell ---------------- */
 function shell(inner,nav){
   const admin=isAdmin();
-  return '<div class="topbar"><div class="topbar-in"><img src="icon.svg" alt="">'+
-    '<div><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
-    '<div class="s">'+esc(me.email)+(admin?" • Admin":"")+(CLOUD?"":" • Local Mode")+"</div></div>"+
+  const navItems=[["home","home","Home"],["exams","target","Exams"],["practice","zap","Practice"],["history","chart","Analysis"],["settings","user","Profile"]];
+  const initial=prettyName().charAt(0).toUpperCase();
+  return '<aside class="sidebar"><div class="side-brand"><img src="icon.svg" alt=""><div><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
+    '<div class="s">by Target Academy</div></div></div>'+
+    '<nav class="side-nav">'+navItems.map(([n,icn,lb])=>'<button data-act="nav" data-v="'+n+'" class="'+(nav===n?"on":"")+'">'+ic(icn)+"<span>"+lb+"</span></button>").join("")+"</nav>"+
+    '<div class="side-foot"><div class="avatar">'+esc(initial)+'</div><div class="side-user"><b>'+esc(prettyName())+"</b><span>"+esc(me.email)+(admin?" • Admin":"")+"</span></div>"+
+    '<button class="iconbtn light" data-act="logout" title="Sign out">'+ic("logout")+"</button></div></aside>"+
+    '<div class="topbar"><div class="topbar-in"><img src="icon.svg" alt="">'+
+    '<div class="topbar-t"><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
+    '<div class="s">'+(CLOUD?"All Government Exams":"Local Mode • All Government Exams")+"</div></div>"+
     '<div class="sp"></div>'+
-    (deferredInstall?'<button class="iconbtn" data-act="install" title="Install app">⬇️</button>':"")+
-    '<button class="iconbtn" data-act="logout" title="Sign out">⏻</button></div></div>'+
-    '<div class="wrap">'+inner+"</div>"+
+    (deferredInstall?'<button class="iconbtn" data-act="install" title="Install app">'+ic("download")+"</button>":"")+
+    '<button class="iconbtn" data-act="nav" data-v="history" title="Notifications">'+ic("bell")+(mine.attempts.length?'<i class="dot"></i>':"")+"</button>"+
+    '<button class="avatar" data-act="nav" data-v="settings" title="Profile">'+esc(initial)+"</button></div></div>"+
+    '<main class="wrap view-enter">'+inner+"</main>"+
     '<nav class="bottomnav"><div class="bottomnav-in">'+
-    [["home","🏠","Home"],["history","🕘","History"],["bookmarks","🔖","Bookmarks"],["settings","⚙️","Settings"]]
-      .map(([n,ic,lb])=>'<button data-act="nav" data-v="'+n+'" class="'+(nav===n?"on":"")+'"><span class="ic">'+ic+"</span>"+lb+"</button>").join("")+
+    navItems.map(([n,icn,lb])=>'<button data-act="nav" data-v="'+n+'" class="'+(nav===n?"on":"")+'"><span class="nav-ic">'+ic(icn)+"</span>"+lb+"</button>").join("")+
     "</div></nav>";
 }
 function render(){
@@ -320,6 +423,9 @@ function render(){
   if(!me)return renderAuth();
   const v=view.name;
   if(v==="home")$("#app").innerHTML=shell(homeHTML(),"home");
+  else if(v==="exams")$("#app").innerHTML=shell(examsHTML(),"exams");
+  else if(v==="practice")$("#app").innerHTML=shell(practiceHTML(),"practice");
+  else if(v==="category")$("#app").innerHTML=shell(categoryHTML(view.id),"exams");
   else if(v==="section")$("#app").innerHTML=shell(sectionHTML(view.id),"home");
   else if(v==="topic")$("#app").innerHTML=shell(topicHTML(view.id),"home");
   else if(v==="history")$("#app").innerHTML=shell(historyHTML(),"history");
@@ -328,138 +434,235 @@ function render(){
   else if(v==="attempt")$("#app").innerHTML=shell(attemptHTML(view.id),"history");
   else if(v==="test")return renderTest();
   else if(v==="result")$("#app").innerHTML=shell(resultHTML(view.attempt),"history");
-  window.scrollTo(0,0);
+  window.scrollTo(0,0);countUps();startBanner();
 }
 
+let bannerInt=null;
+function startBanner(){
+  clearInterval(bannerInt);
+  const track=document.querySelector(".banner-track");if(!track)return;
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches)return;
+  let i=0;const n=track.children.length;
+  bannerInt=setInterval(()=>{if(!document.body.contains(track))return clearInterval(bannerInt);
+    i=(i+1)%n;track.scrollTo({left:i*track.clientWidth,behavior:"smooth"});
+    document.querySelectorAll(".banner-dots i").forEach((d,j)=>d.classList.toggle("on",j===i));},4200);
+}
 /* ---------------- home ---------------- */
-function sectionCard(s){
-  const topics=topicsOf(s.id).length,qs=sectionQCount(s.id);
-  return '<button class="card'+(s.kind==="book"?" bookspine":"")+'" data-act="open-section" data-id="'+s.id+'">'+
-    '<div class="cardrow"><div class="badge">'+iconFor(s.name)+'</div><div style="flex:1;min-width:0"><h3>'+esc(s.name)+"</h3>"+
-    '<div class="muted small">'+(s.kind==="book"?esc(pubName(s.publication_id)):"Subject-wise mock tests")+"</div>"+
-    '<div class="meta"><span class="chip">'+topics+(s.kind==="book"?" Chapters":" Subjects")+'</span>'+
-    '<span class="chip gold">'+qs+' Questions</span></div></div>'+
-    '<div class="ring" style="--p:'+prepPct(s.name)+'"><span>'+prepPct(s.name)+'%</span></div></div></button>';
+function sectionCard(s,i){
+  const topics=topicsOf(s.id).length,qs=sectionQCount(s.id),pct=prepPct(s.name);
+  const parent=sectionById(s.parent_id);
+  const cls=s.kind==="book"?"ex-book":parent?catMeta(parent.name).cls:examCls(s.name);
+  const icon=s.kind==="book"?ic("book"):parent?ic(catMeta(parent.name).icon):iconFor(s.name);
+  return '<button class="card exam-card '+cls+'" style="--i:'+(i||0)+'" data-act="open-section" data-id="'+s.id+'">'+
+    '<span class="exam-ic">'+icon+'</span>'+
+    '<span class="exam-main"><b>'+esc(s.name)+"</b>"+
+    '<span class="exam-sub">'+(s.kind==="book"?esc(pubName(s.publication_id)):(sectionById(s.parent_id)?esc(sectionById(s.parent_id).name)+" • ":"")+"Subject-wise mock tests")+"</span>"+
+    '<span class="meta"><span class="chip">'+topics+(s.kind==="book"?" Chapters":" Subjects")+'</span>'+
+    (qs?'<span class="chip chip-accent">'+qs+' Questions</span>':'<span class="chip">No tests yet</span>')+"</span></span>"+
+    '<span class="ring" style="--p:'+pct+'"><span>'+pct+'%</span></span>'+
+    '<span class="exam-chev">'+ic("chevR")+"</span></button>";
+}
+function subjectTiles(){
+  const names=[...new Set(content.topics.filter(t=>{const s=sectionById(t.section_id);return s&&s.kind==="job";}).map(t=>t.name))];
+  if(!names.length)return "";
+  return '<div class="sec-head"><h2>Subjects</h2></div><div class="subject-grid">'+
+    names.map((n,i)=>{const meta=SUBJECT_META[n]||{icon:"book",cls:"sb-gk"};
+      const qs=content.topics.filter(t=>t.name===n).reduce((a,t)=>a+questionsOf(t.id).length,0);
+      return '<button class="subject-tile '+meta.cls+'" style="--i:'+i+'" data-act="subject-tile" data-name="'+esc(n)+'">'+
+        '<span class="subject-ic">'+ic(meta.icon)+"</span><b>"+esc(n)+"</b><span>"+qs+" questions</span></button>";}).join("")+"</div>";
 }
 function homeHTML(){
   const jobs=content.sections.filter(s=>s.kind==="job");
   const books=content.sections.filter(s=>s.kind==="book");
-  const totalQ=content.questions.length;
-  const best=mine.attempts.reduce((m,a)=>Math.max(m,a.score_pct||0),0);
-  const avg=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.score_pct||0),0)/mine.attempts.length):0;
-  let h="";
-  if(resumeSnap)h+='<div class="qcard vf" style="margin-bottom:14px;border-color:var(--gold)"><b>⏸ Resume where you left</b>'+
-    '<div class="muted small">'+esc(resumeSnap.sectionName)+" • "+esc(resumeSnap.topicName)+" • "+
-    Object.keys(resumeSnap.answers||{}).length+"/"+resumeSnap.questions.length+" answered</div>"+
-    '<div class="row" style="margin-top:12px"><button class="btn gold" style="flex:1" data-act="resume">▶ Resume Test</button>'+
-    '<button class="btn ghost" style="flex:1" data-act="discard-resume">Discard</button></div></div>';
-  h+='<div class="hero"><h2>Namaste, '+esc(me.email.split("@")[0])+" 👋</h2>"+
-    "<p>Apni taiyaari jaari rakho — ek mock test roz, selection pakka.</p>"+
-    '<div class="stats">'+
-    "<div class='stat'><b>"+totalQ+"</b><span>Questions</span></div>"+
-    "<div class='stat'><b>"+mine.attempts.length+"</b><span>Tests Given</span></div>"+
-    "<div class='stat'><b>"+avg+"%</b><span>Average</span></div>"+
-    "<div class='stat'><b>"+best+"%</b><span>Best Score</span></div></div></div>"+weekStrip();
-  h+='<div class="sec-head"><h2>🎯 Jobs</h2><div class="sp"></div>'+
-     (isAdmin()?'<button class="btn ghost sm" data-act="add-job">+ Add Job</button>':"")+"</div>";
-  h+=jobs.length?'<div class="jobstrip">'+jobs.map(sectionCard).join("")+"</div>"
-    :'<div class="empty"><div class="big">🎯</div>No job sections yet.</div>';
-  h+='<div class="sec-head"><h2>📚 Books</h2><div class="sp"></div>'+
-     (isAdmin()?'<button class="btn ghost sm" data-act="add-publication">+ Publication</button><button class="btn ghost sm" data-act="add-book">+ Add Book</button>':"")+"</div>";
+  const wrong=wrongQuestions().length;
+  const acc=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/mine.attempts.length):0;
+  const today=new Date();today.setHours(0,0,0,0);
+  const doneToday=mine.attempts.some(a=>{const t=new Date(a.created_at||a.date);t.setHours(0,0,0,0);return t.getTime()===today.getTime();});
+  let h='<div class="greet"><div><h2>नमस्ते, '+esc(prettyName())+'</h2>'+
+    '<p>'+(doneToday?"आज का mock test पूरा हुआ — बढ़िया!":"आज का लक्ष्य: 1 mock test")+"</p></div>"+
+    '<span class="streak">'+ic("flame")+"<b>"+mine.attempts.length+"</b><span>tests</span></span></div>";
+  h+='<div class="searchbar">'+ic("search")+'<input id="homeSearch" placeholder="Search exam, subject, book…" autocomplete="off"></div>'+
+     '<div id="searchResults"></div>';
+  if(resumeSnap)h+='<div class="resume-card vf"><div class="resume-ic">'+ic("play")+'</div><div class="resume-main"><b>Resume where you left</b>'+
+    '<span>'+esc(resumeSnap.sectionName)+" • "+esc(resumeSnap.topicName)+" • "+
+    Object.keys(resumeSnap.answers||{}).length+"/"+resumeSnap.questions.length+" answered</span></div>"+
+    '<div class="resume-btns"><button class="btn btn-primary sm" data-act="resume">Resume</button>'+
+    '<button class="btn btn-ghost sm" data-act="discard-resume">Discard</button></div></div>';
+  h+='<div class="hero"><div class="hero-rings" aria-hidden="true"><i></i><i></i><i></i></div>'+
+    '<span class="hero-kicker">'+ic("target")+" Government Job Mock Tests</span>"+
+    "<h2>All Government Exams</h2>"+
+    "<p>SSC, Railway, Banking, Defence, Police, UPSC, State PSC और Teaching — subject-wise और book-wise MCQ practice, असली CBT जैसा interface।</p>"+
+    '<div class="hero-cta"><button class="btn btn-accent" data-act="scroll-jobs">'+ic("play")+" Start Mock Test</button>"+
+    '<button class="btn btn-hero-ghost" data-act="scroll-books">'+ic("book")+" Books</button></div></div>";
+  h+='<div class="banner"><div class="banner-track">'+
+    '<div class="banner-slide bs-1"><span class="bs-ic">'+ic("book")+'</span><div><b>Book-wise Practice</b><span>Khan Sir Publication से शुरुआत — publication, book, chapter के हिसाब से MCQ</span></div></div>'+
+    '<div class="banner-slide bs-2"><span class="bs-ic">'+ic("note")+'</span><div><b>Galtiyon ki Copy</b><span>गलत सवाल अलग list में — एक tap पर revision'+(wrong?" ("+wrong+" pending)":"")+"</span></div></div>"+
+    '<div class="banner-slide bs-3"><span class="bs-ic">'+ic("clock")+'</span><div><b>CBT Exam Interface</b><span>Timer, question palette, mark for review और negative marking</span></div></div>'+
+    '</div><div class="banner-dots"><i class="on"></i><i></i><i></i></div></div>';
+  h+='<div class="stats-row">'+
+    '<div class="stat-card"><span class="stat-ic st-1">'+ic("target")+'</span><b data-count="'+mine.attempts.length+'">0</b><span>Tests Taken</span></div>'+
+    '<div class="stat-card"><span class="stat-ic st-2">'+ic("zap")+'</span><b data-count="'+acc+'" data-suffix="%">0%</b><span>Accuracy</span></div>'+
+    '<button class="stat-card" data-act="start-wrong" '+(wrong?"":"disabled")+'><span class="stat-ic st-3">'+ic("note")+'</span><b data-count="'+wrong+'">0</b><span>Mistakes Pending</span></button></div>';
+  h+='<div class="chips-row" id="jobsAnchor">'+
+    categories().map(c=>'<button class="exam-chip '+catMeta(c.name).cls+'" data-act="open-category" data-id="'+c.id+'">'+ic(catMeta(c.name).icon)+esc(c.name)+"</button>").join("")+
+    '<button class="exam-chip ex-book" data-act="scroll-books">'+ic("book")+"Books</button></div>";
+  h+=weekStrip();
+  h+='<div class="sec-head"><h2>Exam Categories</h2><div class="sp"></div>'+
+     '<button class="btn btn-ghost sm" data-act="nav" data-v="exams">View All</button></div>';
+  h+='<div class="category-grid">'+categories().map((c,i)=>categoryCard(c,i)).join("")+"</div>";
+  h+=subjectTiles();
+  h+='<div class="sec-head" id="booksAnchor"><h2>Books</h2><div class="sp"></div>'+
+     (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-publication">'+ic("plus")+' Publication</button><button class="btn btn-ghost sm" data-act="add-book">'+ic("plus")+" Add Book</button>":"")+"</div>";
   for(const pub of content.publications){
     const pb=books.filter(b=>b.publication_id===pub.id);
-    h+='<div class="row" style="margin:14px 0 10px"><h3>'+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
-       (isAdmin()?'<div class="sp"></div><button class="btn danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
-    h+=pb.length?'<div class="grid">'+pb.map(sectionCard).join("")+"</div>"
-      :'<div class="empty"><div class="big">📖</div>No books added yet.'+(isAdmin()?" Tap <b>+ Add Book</b> to add the first book.":"")+"</div>";
+    h+='<div class="pub-head"><span class="pub-ic">'+ic("layers")+"</span><h3>"+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
+       (isAdmin()?'<div class="sp"></div><button class="btn btn-danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
+    h+=pb.length?'<div class="book-shelf">'+pb.map((s,i)=>sectionCard(s,i)).join("")+"</div>"
+      :'<div class="empty"><span class="empty-ic">'+ic("book")+"</span><b>No books added yet</b><span>"+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+"</span></div>";
   }
-  if(!content.publications.length)h+='<div class="empty"><div class="big">📚</div>No publications yet.</div>';
+  if(!content.publications.length)h+='<div class="empty"><span class="empty-ic">'+ic("book")+"</span><b>No publications yet</b></div>";
   if(mine.attempts.length){
-    h+='<div class="sec-head"><h2>🕘 Recent Tests</h2><div class="sp"></div><button class="btn ghost sm" data-act="nav" data-v="history">View All</button></div><div class="list">'+
+    h+='<div class="sec-head"><h2>Recent Tests</h2><div class="sp"></div><button class="btn btn-ghost sm" data-act="nav" data-v="history">View All</button></div><div class="list">'+
       mine.attempts.slice(0,3).map(attemptItem).join("")+"</div>";
   }
   return h;
 }
 function attemptItem(a){
   const d=new Date(a.created_at||a.date);
-  return '<button class="list-item" data-act="open-attempt" data-id="'+a.id+'"><div style="flex:1;min-width:0">'+
-    "<b>"+esc(a.section_name)+"</b> <span class='muted'>• "+esc(a.topic_name)+"</span>"+
-    '<div class="muted small">'+d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"})+" • "+
-    a.correct+"/"+a.total+" correct • "+fmtTime(a.time_sec||0)+"</div></div>"+
-    '<span class="chip '+((a.score_pct||0)>=60?"green":(a.score_pct||0)>=40?"gold":"red")+'">'+(a.score_pct||0)+"%</span></button>";
+  const pct=a.score_pct||0;
+  return '<button class="list-item attempt-item" data-act="open-attempt" data-id="'+a.id+'">'+
+    '<span class="ring ring-sm '+(pct>=60?"ring-good":pct>=40?"ring-mid":"ring-bad")+'" style="--p:'+pct+'"><span>'+pct+'%</span></span>'+
+    '<span class="attempt-main"><b>'+esc(a.section_name)+'</b><span>'+esc(a.topic_name)+" • "+
+    d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"})+" • "+
+    a.correct+"/"+a.total+" correct • "+fmtTime(a.time_sec||0)+"</span></span>"+
+    '<span class="exam-chev">'+ic("chevR")+"</span></button>";
 }
-
+function categoryCard(c,i){
+  const meta=catMeta(c.name),exams=examsOf(c.id);
+  const qs=exams.reduce((n,e)=>n+sectionQCount(e.id),0);
+  return '<button class="category-card '+meta.cls+'" style="--i:'+(i||0)+'" data-act="open-category" data-id="'+c.id+'" data-name="'+esc(c.name.toLowerCase())+'">'+
+    '<span class="exam-ic">'+ic(meta.icon)+"</span><b>"+esc(c.name)+"</b>"+
+    "<span>"+exams.length+" exams"+(qs?" • "+qs+" questions":"")+"</span></button>";
+}
+function categoryHTML(id){
+  const c=sectionById(id);if(!c||c.kind!=="category"){view={name:"exams"};return examsHTML();}
+  const meta=catMeta(c.name),exams=examsOf(id);
+  let h='<button class="back" data-act="nav" data-v="exams">'+ic("chevL")+' Exams</button>'+
+    '<div class="section-hero '+meta.cls+'"><span class="section-ic">'+ic(meta.icon)+'</span>'+
+    '<div class="section-hero-main"><h2>'+esc(c.name)+"</h2><p>Choose your exam to start practice.</p>"+
+    '<div class="meta"><span class="chip chip-light">'+exams.length+' Exams</span>'+
+    '<span class="chip chip-light">'+exams.reduce((n,e)=>n+sectionQCount(e.id),0)+' Questions</span></div></div></div>';
+  h+='<div class="sec-head"><h2>Exams</h2><div class="sp"></div>'+
+     (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-job" data-parent="'+id+'">'+ic("plus")+" Add Exam</button>":"")+"</div>";
+  h+=exams.length?'<div class="jobstrip">'+exams.map((e,i)=>sectionCard(e,i)).join("")+"</div>"
+    :'<div class="empty"><span class="empty-ic">'+ic("target")+"</span><b>No exams yet</b><span>Exams will appear here.</span></div>";
+  return h;
+}
+function examsHTML(){
+  const books=content.sections.filter(x=>x.kind==="book");
+  let h='<div class="page-head"><span class="page-ic">'+ic("target")+"</span><div><h2>Exams</h2><p>All government exam categories, plus book-wise practice.</p></div></div>";
+  h+='<div class="searchbar" style="margin-bottom:16px">'+ic("search")+'<input id="examSearch" placeholder="Search category or exam…" autocomplete="off"></div><div id="examSearchResults"></div>';
+  h+='<div class="sec-head" style="margin-top:6px"><h2>Government Exams</h2></div>';
+  h+='<div class="category-grid">'+categories().map((c,i)=>categoryCard(c,i)).join("")+"</div>";
+  h+='<div class="sec-head"><h2>Books</h2><div class="sp"></div>'+
+     (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-publication">'+ic("plus")+' Publication</button><button class="btn btn-ghost sm" data-act="add-book">'+ic("plus")+" Add Book</button>":"")+"</div>";
+  for(const pub of content.publications){
+    const pb=books.filter(b=>b.publication_id===pub.id);
+    h+='<div class="pub-head"><span class="pub-ic">'+ic("layers")+"</span><h3>"+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
+       (isAdmin()?'<div class="sp"></div><button class="btn btn-danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
+    h+=pb.length?'<div class="book-shelf">'+pb.map((x,i)=>sectionCard(x,i)).join("")+"</div>"
+      :'<div class="empty"><span class="empty-ic">'+ic("book")+"</span><b>No books added yet</b><span>"+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+"</span></div>";
+  }
+  return h;
+}
+function practiceHTML(){
+  const wrong=wrongQuestions().length;
+  const bm=mine.bookmarks.length;
+  let h='<div class="page-head"><span class="page-ic">'+ic("zap")+"</span><div><h2>Practice</h2><p>Revision, bookmarks and subject practice.</p></div></div>";
+  h+='<div class="practice-grid">'+
+    '<button class="practice-card" data-act="start-wrong" '+(wrong?"":"disabled")+'><span class="stat-ic st-3">'+ic("note")+"</span><b>Galtiyon ki Copy</b><span>"+wrong+" mistakes pending revision</span></button>"+
+    '<button class="practice-card" data-act="nav" data-v="bookmarks"><span class="stat-ic st-2">'+ic("bookmark")+"</span><b>Bookmarks</b><span>"+bm+" saved questions</span></button></div>";
+  h+=subjectTiles();
+  h+='<div class="sec-head"><h2>Exam-wise Practice</h2></div><div class="chips-row" style="padding-top:2px">'+
+    categories().map(c=>'<button class="exam-chip '+catMeta(c.name).cls+'" data-act="open-category" data-id="'+c.id+'">'+ic(catMeta(c.name).icon)+esc(c.name)+"</button>").join("")+"</div>";
+  return h;
+}
 /* ---------------- section / topic ---------------- */
 function sectionHTML(id){
   const s=sectionById(id);if(!s){view={name:"home"};return homeHTML();}
   const topics=topicsOf(id);
-  let h='<button class="back" data-act="nav" data-v="home">← Back</button>'+
-    '<div class="hero" style="margin-top:6px"><h2>'+iconFor(s.name)+" "+esc(s.name)+"</h2><p>"+
+  let h=(s.parent_id?'<button class="back" data-act="open-category" data-id="'+s.parent_id+'">'+ic("chevL")+" "+esc(sectionById(s.parent_id)?sectionById(s.parent_id).name:"Back")+"</button>"
+    :'<button class="back" data-act="nav" data-v="home">'+ic("chevL")+' Back</button>')+
+    '<div class="section-hero '+examCls(s.name)+'"><span class="section-ic">'+iconFor(s.name)+'</span>'+
+    '<div class="section-hero-main"><h2>'+esc(s.name)+"</h2><p>"+
     (s.kind==="book"?esc(pubName(s.publication_id))+" • Chapter-wise MCQ practice":"Subject-wise MCQ mock tests")+"</p>"+
-    '<div class="stats" style="grid-template-columns:repeat(2,1fr)"><div class="stat"><b>'+topics.length+"</b><span>"+
-    (s.kind==="book"?"Chapters":"Subjects")+'</span></div><div class="stat"><b>'+sectionQCount(id)+"</b><span>Questions</span></div></div></div>";
+    '<div class="meta"><span class="chip chip-light">'+topics.length+" "+(s.kind==="book"?"Chapters":"Subjects")+'</span>'+
+    '<span class="chip chip-light">'+sectionQCount(id)+' Questions</span>'+
+    '<span class="chip chip-light">'+prepPct(s.name)+'% preparation</span></div></div></div>';
   if(sectionQCount(id)>0)
-    h+='<button class="btn gold block" style="margin-top:16px" data-act="start-setup" data-id="'+id+'" data-topic="">▶ Start Full Mock Test</button>';
+    h+='<button class="btn btn-accent block btn-lg" style="margin-top:16px" data-act="start-setup" data-id="'+id+'" data-topic="">'+ic("play")+' Start Full Mock Test</button>';
   h+='<div class="sec-head"><h2>'+(s.kind==="book"?"Chapters":"Subjects")+'</h2><div class="sp"></div>'+
-     (isAdmin()?'<button class="btn ghost sm" data-act="add-topic" data-id="'+id+'">+ Add '+(s.kind==="book"?"Chapter":"Subject")+"</button>":"")+"</div>";
-  h+=topics.length?'<div class="list">'+topics.map(t=>{
+     (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-topic" data-id="'+id+'">'+ic("plus")+" Add "+(s.kind==="book"?"Chapter":"Subject")+"</button>":"")+"</div>";
+  h+=topics.length?'<div class="topic-grid">'+topics.map((t,i)=>{
       const n=questionsOf(t.id).length;
-      return '<div class="list-item"><button style="flex:1;text-align:left;min-width:0" data-act="open-topic" data-id="'+t.id+'">'+
-        "<b>"+esc(t.name)+'</b><div class="muted small">'+n+" questions</div></button>"+
-        (n?'<button class="btn sm" data-act="start-setup" data-id="'+id+'" data-topic="'+t.id+'">▶ Test</button>':"")+
-        (isAdmin()?'<button class="btn danger sm" data-act="del-topic" data-id="'+t.id+'">Delete</button>':"")+"</div>";
+      const meta=SUBJECT_META[t.name]||{icon:s.kind==="book"?"book":"layers",cls:"sb-gk"};
+      return '<div class="topic-card '+meta.cls+'" style="--i:'+i+'"><button class="topic-main" data-act="open-topic" data-id="'+t.id+'">'+
+        '<span class="subject-ic">'+ic(meta.icon)+'</span><span class="topic-text"><b>'+esc(t.name)+"</b><span>"+n+" questions</span></span></button>"+
+        '<div class="topic-actions">'+(n?'<button class="btn btn-primary sm" data-act="start-setup" data-id="'+id+'" data-topic="'+t.id+'">'+ic("play")+' Test</button>':"")+
+        (isAdmin()?'<button class="btn btn-danger sm" data-act="del-topic" data-id="'+t.id+'">Delete</button>':"")+"</div></div>";
     }).join("")+"</div>"
-    :'<div class="empty"><div class="big">🗂️</div>Nothing here yet.'+(isAdmin()?" Add the first one above.":"")+"</div>";
+    :'<div class="empty"><span class="empty-ic">'+ic("layers")+"</span><b>No tests yet</b><span>"+(isAdmin()?"Add subjects/chapters and questions to start this exam.":"Content for this exam is coming soon.")+"</span></div>";
   if(isAdmin())
-    h+='<div style="margin-top:26px;text-align:center"><button class="btn danger sm" data-act="del-section" data-id="'+id+'">Delete this '+(s.kind==="book"?"book":"job section")+"</button></div>";
+    h+='<div style="margin-top:26px;text-align:center"><button class="btn btn-danger sm" data-act="del-section" data-id="'+id+'">Delete this '+(s.kind==="book"?"book":"job section")+"</button></div>";
   return h;
 }
 function topicHTML(id){
   const t=topicById(id);if(!t){view={name:"home"};return homeHTML();}
   const s=sectionById(t.section_id);
   const qs=questionsOf(id);
-  let h='<button class="back" data-act="open-section" data-id="'+t.section_id+'">← '+esc(s?s.name:"Back")+"</button>"+
-    "<h2 style='font-size:1.4rem;margin:4px 0 2px'>"+esc(t.name)+"</h2>"+
-    '<div class="muted small">'+qs.length+" questions</div>";
+  const meta=SUBJECT_META[t.name]||{icon:"book",cls:"sb-gk"};
+  let h='<button class="back" data-act="open-section" data-id="'+t.section_id+'">'+ic("chevL")+" "+esc(s?s.name:"Back")+"</button>"+
+    '<div class="topic-hero '+meta.cls+'"><span class="subject-ic lg">'+ic(meta.icon)+'</span><div><h2>'+esc(t.name)+"</h2>"+
+    '<p>'+esc(s?s.name:"")+" • "+qs.length+" questions</p></div></div>";
   if(qs.length)
-    h+='<button class="btn gold block" style="margin-top:16px" data-act="start-setup" data-id="'+t.section_id+'" data-topic="'+id+'">▶ Start Mock Test</button>';
+    h+='<button class="btn btn-accent block" style="margin-top:16px" data-act="start-setup" data-id="'+t.section_id+'" data-topic="'+id+'">'+ic("play")+' Start Mock Test</button>';
   if(isAdmin())
-    h+='<div class="row" style="margin-top:12px"><button class="btn ghost" style="flex:1" data-act="add-question" data-id="'+id+'">+ Add Question</button>'+
-       '<button class="btn ghost" style="flex:1" data-act="import" data-id="'+id+'">⇪ Bulk Import</button></div>';
+    h+='<div class="row" style="margin-top:12px"><button class="btn btn-ghost" style="flex:1" data-act="add-question" data-id="'+id+'">'+ic("plus")+' Add Question</button>'+
+       '<button class="btn btn-ghost" style="flex:1" data-act="import" data-id="'+id+'">'+ic("download")+' Bulk Import</button></div>';
   h+='<div class="sec-head"><h2>Questions</h2></div>';
   if(!qs.length)
-    h+='<div class="empty"><div class="big">📝</div>No questions yet.'+(isAdmin()?" Add questions one by one or bulk import them.":" Content will appear here soon.")+"</div>";
+    h+='<div class="empty"><span class="empty-ic">'+ic("note")+"</span><b>No questions yet</b><span>"+(isAdmin()?"Add questions one by one or bulk import them.":"Content will appear here soon.")+"</span></div>";
   else
-    h+='<input id="qSearch" placeholder="🔍 Search questions…" style="margin-bottom:14px"><div class="list" id="qList">'+
+    h+='<div class="searchbar" style="margin-bottom:14px">'+ic("search")+'<input id="qSearch" placeholder="Search questions…"></div><div class="list" id="qList">'+
        qs.map((q,i)=>questionItem(q,i)).join("")+"</div>";
   return h;
 }
 function questionItem(q,i){
   const bm=mine.bookmarks.includes(q.id);
   return '<div class="qcard" data-q="'+esc(q.question.toLowerCase())+'"><div class="row"><span class="chip">Q'+(i+1)+"</span>"+
-    '<div class="sp"></div><button data-act="bookmark" data-id="'+q.id+'" title="Bookmark" style="font-size:1.2rem">'+(bm?"🔖":"🏷️")+"</button>"+
-    (isAdmin()?'<button class="btn ghost sm" data-act="edit-question" data-id="'+q.id+'">Edit</button>'+
-               '<button class="btn danger sm" data-act="del-question" data-id="'+q.id+'">Delete</button>':"")+"</div>"+
+    '<div class="sp"></div><button class="iconbtn light bookmark-btn'+(bm?" on":"")+'" data-act="bookmark" data-id="'+q.id+'" title="Bookmark">'+ic("bookmark")+"</button>"+
+    (isAdmin()?'<button class="btn btn-ghost sm" data-act="edit-question" data-id="'+q.id+'">Edit</button>'+
+               '<button class="btn btn-danger sm" data-act="del-question" data-id="'+q.id+'">Delete</button>':"")+"</div>"+
     '<div class="qtext" style="margin-top:10px">'+esc(q.question)+"</div>"+
     q.options.map((o,oi)=>'<div class="opt'+(isAdmin()&&oi===q.answer?" right":"")+'"><span class="k">'+"ABCD"[oi]+"</span><span>"+esc(o)+"</span></div>").join("")+
     (q.topic_tag||q.source?'<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+
-      (q.topic_tag?'<span class="chip">🏷️ '+esc(q.topic_tag)+"</span>":"")+
-      (q.source?'<span class="chip gold">📖 '+esc(q.source)+"</span>":"")+"</div>":"")+
+      (q.topic_tag?'<span class="chip">'+ic("flag")+' '+esc(q.topic_tag)+"</span>":"")+
+      (q.source?'<span class="chip chip-accent">'+ic("book")+' '+esc(q.source)+"</span>":"")+"</div>":"")+
     (isAdmin()&&q.explanation?'<div class="exp"><b>Explanation:</b> '+esc(q.explanation)+"</div>":"")+
-    '<div style="margin-top:10px"><button class="btn ghost sm" data-act="report" data-id="'+q.id+'">⚠ Report question</button></div></div>';
+    '<div style="margin-top:10px"><button class="btn btn-ghost sm" data-act="report" data-id="'+q.id+'">'+ic("flag")+' Report question</button></div></div>';
 }
 
 /* ---------------- history / bookmarks / settings ---------------- */
 function historyHTML(){
-  let h="<h2 style='font-size:1.4rem'>🕘 Test History</h2><div class='muted small' style='margin:4px 0 16px'>Your past mock tests with full review.</div>";
-  if(!mine.attempts.length)return h+'<div class="empty"><div class="big">🕘</div>No tests given yet. Start your first mock test from Home.</div>';
+  let h='<div class="page-head"><span class="page-ic">'+ic("history")+"</span><div><h2>Test History</h2><p>Your past mock tests with full review.</p></div></div>";
+  if(!mine.attempts.length)return h+'<div class="empty"><span class="empty-ic">'+ic("history")+"</span><b>No tests given yet</b><span>Start your first mock test from Home.</span></div>";
   // subject-wise performance
   const byTopic={};
   for(const a of mine.attempts){
     const k=a.section_name+" • "+a.topic_name;
     byTopic[k]=byTopic[k]||{n:0,sum:0};byTopic[k].n++;byTopic[k].sum+=a.score_pct||0;
   }
-  h+='<div class="qcard" style="margin-bottom:16px"><h3>📊 Subject Performance</h3>'+
+  h+='<div class="qcard perf-card" style="margin-bottom:16px"><h3>'+ic("chart")+' Subject Performance</h3>'+
     Object.entries(byTopic).map(([k,v])=>{const p=Math.round(v.sum/v.n);
       return '<div style="margin-top:12px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(k)+'</b> <span class="muted small">('+v.n+' tests)</span></span><b>'+p+'%</b></div>'+
       '<div class="progress"><i style="width:'+p+'%"></i></div></div>';}).join("")+"</div>";
@@ -467,10 +670,10 @@ function historyHTML(){
 }
 function bookmarksHTML(){
   const qs=content.questions.filter(q=>mine.bookmarks.includes(q.id));
-  let h="<h2 style='font-size:1.4rem'>🔖 Bookmarks</h2><div class='muted small' style='margin:4px 0 16px'>Saved questions for quick revision.</div>";
-  if(qs.length)h+='<button class="btn gold block" data-act="start-bookmarks" style="margin-bottom:16px">▶ Practice Bookmarked Questions</button>';
+  let h='<div class="page-head"><span class="page-ic">'+ic("bookmark")+"</span><div><h2>Bookmarks</h2><p>Saved questions for quick revision.</p></div></div>";
+  if(qs.length)h+='<button class="btn btn-accent block" data-act="start-bookmarks" style="margin-bottom:16px">'+ic("play")+' Practice Bookmarked Questions</button>';
   return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
-    :'<div class="empty"><div class="big">🔖</div>No bookmarks yet. Tap the tag icon on any question to save it here.</div>');
+    :'<div class="empty"><span class="empty-ic">'+ic("bookmark")+"</span><b>No bookmarks yet</b><span>Tap the bookmark icon on any question to save it here.</span></div>");
 }
 function wrongQuestions(){
   const seen=new Map();
@@ -479,22 +682,22 @@ function wrongQuestions(){
   return content.questions.filter(q=>seen.has(q.id));
 }
 function settingsHTML(){
-  return "<h2 style='font-size:1.4rem'>⚙️ Settings</h2>"+
+  return '<div class="page-head"><span class="page-ic">'+ic("settings")+"</span><div><h2>Settings</h2><p>Account, revision and app options.</p></div></div>"+
   '<div class="qcard" style="margin-top:16px"><h3>Account</h3>'+
   '<p class="muted small" style="margin:6px 0 0">'+esc(me.email)+(isAdmin()?" • Admin":"")+"<br>"+
   (CLOUD?"Cloud Mode — data syncs across devices.":"Local Mode — data is stored on this device. Cloud setup will enable sync.")+"</p>"+
-  '<button class="btn ghost block" data-act="logout" style="margin-top:16px">Sign Out</button></div>'+
+  '<button class="btn btn-ghost block" data-act="logout" style="margin-top:16px">Sign Out</button></div>'+
   '<div class="qcard" style="margin-top:14px"><h3>Revision</h3>'+
   '<p class="muted small" style="margin:6px 0 0">Questions you got wrong in past tests: <b>'+wrongQuestions().length+"</b></p>"+
-  '<button class="btn gold block" data-act="start-wrong" style="margin-top:14px" '+(wrongQuestions().length?"":"disabled")+'>▶ Revise Wrong Questions</button></div>'+
+  '<button class="btn btn-accent block" data-act="start-wrong" style="margin-top:14px" '+(wrongQuestions().length?"":"disabled")+'>'+ic("play")+' Revise Wrong Questions</button></div>'+
   (isAdmin()?'<div class="qcard" style="margin-top:14px"><h3>Content Backup</h3>'+
   '<p class="muted small" style="margin:6px 0 0">Export or import all content (publications, sections, topics, questions) as JSON.</p>'+
-  '<div class="row" style="margin-top:14px"><button class="btn ghost" style="flex:1" data-act="export">⬇ Export</button>'+
-  '<button class="btn ghost" style="flex:1" data-act="import-backup">⬆ Import</button></div>'+
+  '<div class="row" style="margin-top:14px"><button class="btn btn-ghost" style="flex:1" data-act="export">'+ic("download")+' Export</button>'+
+  '<button class="btn btn-ghost" style="flex:1" data-act="import-backup">'+ic("download")+' Import</button></div>'+
   '<input type="file" id="backupFile" accept="application/json" style="display:none"></div>':"")+
   '<div class="qcard" style="margin-top:14px"><h3>Install App</h3>'+
   '<p class="muted small" style="margin:6px 0 0">Install this app on your phone home screen for one-tap access.</p>'+
-  (deferredInstall?'<button class="btn gold block" data-act="install" style="margin-top:14px">⬇ Install App</button>'
+  (deferredInstall?'<button class="btn btn-accent block" data-act="install" style="margin-top:14px">'+ic("download")+' Install App</button>'
     :'<p class="small" style="margin-top:10px">In Chrome, tap <b>⋮ menu → Install app</b> (or Add to Home screen).</p>')+"</div>"+
   '<p class="muted small" style="text-align:center;margin-top:22px">'+esc(CFG.APP_NAME||"")+" • v"+esc(CFG.VERSION||"1.0.0")+"</p>";
 }
@@ -502,7 +705,7 @@ function reviewHTML(review){
   return '<div class="list" style="margin-top:16px">'+review.map((r,i)=>{
     const st=r.picked<0?["Skipped","gold"]:r.picked===r.answer?["Correct","green"]:["Wrong","red"];
     return '<div class="qcard"><div class="row"><span class="chip">Q'+(i+1)+'</span><span class="chip '+st[1]+'">'+st[0]+"</span>"+
-      (r.time_sec!=null?'<span class="chip">⏱ '+r.time_sec+"s</span>":"")+"</div>"+
+      (r.time_sec!=null?'<span class="chip">'+ic("clock")+" "+r.time_sec+"s</span>":"")+"</div>"+
       '<div class="qtext" style="margin-top:10px">'+esc(r.question)+"</div>"+
       r.options.map((o,oi)=>'<div class="opt'+(oi===r.answer?" right":oi===r.picked?" wrong":"")+'"><span class="k">'+"ABCD"[oi]+"</span><span>"+esc(o)+"</span></div>").join("")+
       (r.explanation?'<div class="exp"><b>Explanation:</b> '+esc(r.explanation)+"</div>":"")+"</div>";
@@ -510,27 +713,33 @@ function reviewHTML(review){
 }
 function resultHTML(a){
   if(!a)return homeHTML();
-  return '<div style="text-align:center;padding-top:8px"><h2 style="font-size:1.4rem">🎉 Test Completed</h2>'+
-    '<div class="muted small" style="margin-top:4px">'+esc(a.section_name)+" • "+esc(a.topic_name)+"</div>"+
-    '<div class="score-ring" style="--p:'+(a.score_pct||0)+'"><div class="in"><div><b>'+(a.score_pct||0)+'%</b><span class="muted small">'+a.correct+"/"+a.total+" correct</span></div></div></div>"+
-    '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">'+
-    '<span class="chip green">✓ '+a.correct+' Correct</span><span class="chip red">✗ '+a.wrong+' Wrong</span>'+
-    '<span class="chip gold">– '+a.skipped+' Skipped</span><span class="chip">⏱ '+fmtTime(a.time_sec||0)+"</span>"+
-    (a.marks!=null?'<span class="chip">🏆 Marks '+a.marks+"/"+(a.max_marks||a.total)+"</span>":"")+
-    (a.accuracy!=null?'<span class="chip">🎯 Accuracy '+a.accuracy+"%</span>":"")+
-    (a.total?'<span class="chip">⚡ Avg '+Math.round((a.time_sec||0)/a.total)+"s/question</span>":"")+"</div>"+
-    '<div class="row" style="margin-top:20px"><button class="btn ghost" style="flex:1" data-act="nav" data-v="home">Home</button>'+
-    '<button class="btn gold" style="flex:1" data-act="nav" data-v="history">History</button></div></div>'+
+  const pct=a.score_pct||0;
+  const verdict=pct>=80?"Excellent!":pct>=60?"Very Good":pct>=40?"Good, keep going":"Keep practicing";
+  return '<div class="result-hero"><span class="hero-kicker light">'+ic("trophy")+" Test Completed</span>"+
+    "<h2>"+verdict+"</h2>"+
+    '<p>'+esc(a.section_name)+" • "+esc(a.topic_name)+"</p>"+
+    '<div class="score-ring" style="--p:'+pct+'"><div class="in"><div><b data-count="'+pct+'" data-suffix="%">0%</b><span>'+a.correct+"/"+a.total+" correct</span></div></div></div>"+
+    '<div class="result-stats">'+
+    '<div><span class="rs-ic rs-good">'+ic("check")+'</span><b data-count="'+a.correct+'">0</b><span>Correct</span></div>'+
+    '<div><span class="rs-ic rs-bad">'+ic("x")+'</span><b data-count="'+a.wrong+'">0</b><span>Wrong</span></div>'+
+    '<div><span class="rs-ic rs-mid">'+ic("flag")+'</span><b data-count="'+a.skipped+'">0</b><span>Skipped</span></div>'+
+    '<div><span class="rs-ic rs-time">'+ic("clock")+'</span><b>'+fmtTime(a.time_sec||0)+"</b><span>Time Taken</span></div></div>"+
+    '<div class="result-chips">'+
+    (a.marks!=null?'<span class="chip">'+ic("award")+" Marks "+a.marks+"/"+(a.max_marks||a.total)+"</span>":"")+
+    (a.accuracy!=null?'<span class="chip">'+ic("target")+" Accuracy "+a.accuracy+"%</span>":"")+
+    (a.total?'<span class="chip">'+ic("zap")+" Avg "+Math.round((a.time_sec||0)/a.total)+"s/question</span>":"")+"</div>"+
+    '<div class="row" style="margin-top:20px"><button class="btn btn-ghost" style="flex:1" data-act="nav" data-v="home">Home</button>'+
+    '<button class="btn btn-accent" style="flex:1" data-act="nav" data-v="history">History</button></div></div>'+
     ((a.review||[]).some(r=>r.picked>=0&&r.picked!==r.answer)
-      ?"<div class='sec-head'><h2>📕 Galtiyon ki Copy</h2><div class='sp'></div>"+
-       "<button class='btn gold sm' data-act='start-wrong'>▶ Revise Mistakes</button></div>"+
+      ?"<div class='sec-head'><h2>Galtiyon ki Copy</h2><div class='sp'></div>"+
+       "<button class='btn btn-accent sm' data-act='start-wrong'>"+ic("play")+" Revise Mistakes</button></div>"+
        reviewHTML((a.review||[]).filter(r=>r.picked>=0&&r.picked!==r.answer)):"")+
     "<div class='sec-head'><h2>Full Review</h2></div>"+reviewHTML(a.review||[]);
 }
 function attemptHTML(id){
   const a=mine.attempts.find(x=>x.id===id);
   if(!a)return historyHTML();
-  return '<button class="back" data-act="nav" data-v="history">← History</button>'+resultHTML(a);
+  return '<button class="back" data-act="nav" data-v="history">'+ic("chevL")+' History</button>'+resultHTML(a);
 }
 
 /* ---------------- mock test engine ---------------- */
@@ -544,7 +753,7 @@ function startSetup(sectionId,topicId,custom){
   }
   if(!pool.length)return toast("No questions available yet.");
   const def=Math.min(25,pool.length);
-  modal("<div class='admit vf'><div class='admit-head'>🎫 ADMIT CARD</div>"+
+  modal("<div class='admit vf'><div class='admit-head'>"+ic("calendar")+" ADMIT CARD</div>"+
     "<div class='admit-row'><span>Exam</span><b>"+esc(sectionName)+"</b></div>"+
     "<div class='admit-row'><span>Subject</span><b>"+esc(topicName)+"</b></div>"+
     "<div class='admit-row'><span>Questions available</span><b>"+pool.length+"</b></div></div>"+
@@ -556,14 +765,14 @@ function startSetup(sectionId,topicId,custom){
     "<label>Negative marking (per wrong answer)</label><select id='tsNeg'>"+
     "<option value='0'>No negative marking</option><option value='0.25'>-0.25 marks</option>"+
     "<option value='0.5'>-0.50 marks</option><option value='1'>-1 mark</option></select>"+
-    "<div class='row' style='margin-top:22px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
-    "<button class='btn gold' id='tsGo' style='flex:1'>Start Test</button></div>");
+    "<div class='row' style='margin-top:22px'><button class='btn btn-ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+    "<button class='btn btn-accent' id='tsGo' style='flex:1'>Start Test</button></div>");
   $("#tsGo").onclick=()=>{
     const count=Math.min(pool.length,Math.max(1,parseInt($("#tsCount").value)||def));
     const mins=Math.min(300,Math.max(1,parseInt($("#tsMins").value)||def));
     const neg=parseFloat($("#tsNeg").value)||0;const mode=$("#tsMode").value;const mpq=parseFloat($("#tsMpq").value)||1;
     closeModal();
-    test={questions:shuffle(pool).slice(0,count),answers:{},marked:{},cur:0,times:{},curSince:Date.now(),
+    test={questions:shuffle(pool).slice(0,count),answers:{},marked:{},visited:{0:true},cur:0,times:{},curSince:Date.now(),
           negMark:neg,mode,marksPerQ:mpq,checked:{},
           sectionName,topicName,endsAt:Date.now()+mins*60000,startedAt:Date.now()};
     view={name:"test"};persistTest();renderTest();
@@ -594,13 +803,14 @@ function bankTime(){if(!test||!test.curSince)return;const now=Date.now();
   test.times[test.cur]=(test.times[test.cur]||0)+Math.round((now-test.curSince)/1000);test.curSince=now;}
 function renderTest(){
   if(!test){view={name:"home"};return render();}
+  test.visited=test.visited||{};test.visited[test.cur]=true;
   const q=test.questions[test.cur],n=test.questions.length;
   const answered=Object.keys(test.answers).length;
-  $("#app").innerHTML='<div class="testbar"><div class="testbar-in"><div><div style="font-weight:800;color:var(--navy)">'+esc(test.sectionName)+'</div>'+
-    '<div class="muted small">'+esc(test.topicName)+" • "+answered+"/"+n+" answered • "+(test.mode==="practice"?"Practice":"Exam")+" Mode</div></div><div class='sp' style='flex:1'></div>"+
-    '<div class="timer" id="timer">--:--</div></div></div>'+
-    '<div class="wrap testwrap" style="padding-bottom:40px">'+
-    '<div class="progress" style="margin-bottom:16px"><i style="width:'+Math.round(answered/n*100)+'%"></i></div>'+
+  $("#app").innerHTML='<div class="testbar"><div class="testbar-in"><span class="testbar-ic">'+ic("target")+'</span><div class="testbar-main"><div class="testbar-title">'+esc(test.sectionName)+'</div>'+
+    '<div class="testbar-sub">'+esc(test.topicName)+" • "+answered+"/"+n+" answered • "+(test.mode==="practice"?"Practice":"Exam")+" Mode</div></div>"+
+    '<div class="timer" id="timer">--:--</div></div>'+
+    '<div class="test-progress"><i style="width:'+Math.round(answered/n*100)+'%"></i></div></div>'+
+    '<div class="wrap testwrap">'+
     '<div class="qcard"><div class="row"><span class="chip">Question '+(test.cur+1)+" / "+n+"</span></div>"+
     '<div class="qtext" style="margin-top:14px">'+esc(q.question)+"</div>"+
     q.options.map((o,oi)=>{
@@ -608,23 +818,23 @@ function renderTest(){
       if(test.checked[test.cur])cls=oi===q.answer?" right":(test.answers[test.cur]===oi?" wrong":"");
       return '<button class="opt'+cls+'" data-act="pick" data-i="'+oi+'"><span class="k">'+"ABCD"[oi]+"</span><span>"+esc(o)+"</span></button>";}).join("")+
     (test.mode==="practice"&&!test.checked[test.cur]
-      ?'<button class="btn gold block" style="margin-top:14px" data-act="check" '+(test.answers[test.cur]==null?"disabled":"")+'>Check Answer</button>':"")+
+      ?'<button class="btn btn-accent block" style="margin-top:14px" data-act="check" '+(test.answers[test.cur]==null?"disabled":"")+'>Check Answer</button>':"")+
     (test.checked[test.cur]&&q.explanation?'<div class="exp"><b>Explanation:</b> '+esc(q.explanation)+"</div>":"")+
-    '<div class="row" style="margin-top:16px;gap:12px"><button class="btn ghost" style="flex:1;padding:14px" data-act="mark">'+(test.marked[test.cur]?"★ Marked":"☆ Mark for Review")+"</button>"+
-    '<button class="btn ghost" style="flex:1;padding:14px" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>✕ Clear Response</button></div></div>'+
-    '<div class="row" style="margin-top:16px"><button class="btn ghost" style="flex:1" data-act="prev" '+(test.cur===0?"disabled":"")+'>← Previous</button>'+
-    (test.cur<n-1?'<button class="btn" style="flex:1" data-act="next">Next →</button>'
-                 :'<button class="btn gold" style="flex:1" data-act="submit">Submit Test</button>')+"</div>"+
-    (test.cur<n-1?'<button class="btn gold block" style="margin-top:10px" data-act="submit">Submit Test</button>':"")+
+    '<div class="row" style="margin-top:16px;gap:12px"><button class="btn btn-ghost" style="flex:1;padding:14px" data-act="mark">'+ic("flag")+(test.marked[test.cur]?" Marked":" Mark for Review")+"</button>"+
+    '<button class="btn btn-ghost" style="flex:1;padding:14px" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>'+ic("x")+' Clear Response</button></div></div>'+
+    '<div class="test-actions"><button class="btn btn-ghost" data-act="prev" '+(test.cur===0?"disabled":"")+'>'+ic("chevL")+' Previous</button>'+
+    (test.cur<n-1?'<button class="btn btn-accent" data-act="submit">Submit</button><button class="btn btn-primary" data-act="next">Next '+ic("chevR")+"</button>"
+                 :'<button class="btn btn-accent" data-act="submit">'+ic("check")+' Submit Test</button>')+"</div>"+
     '<div class="sec-head"><h2>Question Palette</h2></div><div class="palette">'+
-    test.questions.map((_,i)=>'<button data-act="jump" data-i="'+i+'" class="'+
-      (i===test.cur?"cur ":"")+(test.answers[i]!=null?"ans":test.marked[i]?"mark":"")+'">'+(i+1)+"</button>").join("")+
-    "</div><p class='muted small' style='margin-top:12px'>Dark = answered • Yellow = marked for review</p></div>";
+    test.questions.map((_,i)=>{
+      const st=test.answers[i]!=null?(test.marked[i]?"ansmark":"ans"):test.marked[i]?"mark":test.visited[i]?"notans":"notvisited";
+      return '<button data-act="jump" data-i="'+i+'" class="'+(i===test.cur?"cur ":"")+st+'">'+(i+1)+"</button>";}).join("")+
+    '</div><div class="palette-legend"><span><i class="lg-ans"></i>Answered</span><span><i class="lg-mark"></i>Marked</span><span><i class="lg-cur"></i>Current</span></div></div>';
   clearInterval(timerInt);
   const tick=()=>{
     const left=Math.round((test.endsAt-Date.now())/1000);
     const el=$("#timer");if(!el)return clearInterval(timerInt);
-    el.textContent="⏱ "+fmtTime(left);el.classList.toggle("low",left<=60);
+    el.innerHTML=ic("clock")+" "+fmtTime(left);el.classList.toggle("low",left<=60);
     if(left<=0){clearInterval(timerInt);toast("Time up! Submitting…");submitTest(true);}
   };
   tick();timerInt=setInterval(tick,500);
@@ -679,8 +889,8 @@ async function submitTest(auto){
 function nameModal(title,label,initial){
   return new Promise(res=>{
     modal("<h3>"+esc(title)+"</h3><label>"+esc(label)+"</label><input id='nmVal' value='"+esc(initial||"")+"'>"+
-      "<div class='row' style='margin-top:22px'><button class='btn ghost' id='nmNo' style='flex:1'>Cancel</button>"+
-      "<button class='btn gold' id='nmYes' style='flex:1'>Save</button></div>");
+      "<div class='row' style='margin-top:22px'><button class='btn btn-ghost' id='nmNo' style='flex:1'>Cancel</button>"+
+      "<button class='btn btn-accent' id='nmYes' style='flex:1'>Save</button></div>");
     $("#nmVal").focus();
     $("#nmNo").onclick=()=>{closeModal();res(null);};
     $("#nmYes").onclick=()=>{const v=$("#nmVal").value.trim();closeModal();res(v||null);};
@@ -695,8 +905,8 @@ function questionModal(topicId,existing){
     "<label>Explanation (optional)</label><textarea id='qExp' rows='2'>"+esc(q.explanation||"")+"</textarea>"+
     "<label>Topic tag (for weak-topic analysis)</label><input id='qTag' value='"+esc(q.topic_tag||"")+"' placeholder='e.g. Percentage'>"+
     "<label>Source (book / page / publication)</label><input id='qSource' value='"+esc(q.source||"")+"' placeholder='e.g. Khan Sir Maths, Page 42'>"+
-    "<div class='row' style='margin-top:22px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
-    "<button class='btn gold' id='qSave' style='flex:1'>Save Question</button></div>");
+    "<div class='row' style='margin-top:22px'><button class='btn btn-ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+    "<button class='btn btn-accent' id='qSave' style='flex:1'>Save Question</button></div>");
   $("#qSave").onclick=async()=>{
     const row={id:existing?existing.id:uid(),topic_id:topicId,question:$("#qText").value.trim(),
       options:[0,1,2,3].map(i=>$("#qOpt"+i).value.trim()),answer:parseInt($("#qAns").value),
@@ -709,12 +919,12 @@ function questionModal(topicId,existing){
   };
 }
 function importModal(topicId){
-  modal("<h3>⇪ Bulk Import Questions</h3><p class='muted small'>Paste questions in this format. Leave one blank line between questions.</p>"+
+  modal("<h3>Bulk Import Questions</h3><p class='muted small'>Paste questions in this format. Leave one blank line between questions.</p>"+
     "<pre class='small' style='background:#f4f7ff;border-radius:10px;padding:12px;overflow:auto'>Question text here?\nA) First option\nB) Second option\nC) Third option\nD) Fourth option\nAns: B\nExplanation: Why B is correct.</pre>"+
     "<label>Paste questions</label><textarea id='impText' rows='10' placeholder='Paste here…'></textarea>"+
     "<div id='impMsg'></div>"+
-    "<div class='row' style='margin-top:18px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
-    "<button class='btn gold' id='impGo' style='flex:1'>Import</button></div>");
+    "<div class='row' style='margin-top:18px'><button class='btn btn-ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+    "<button class='btn btn-accent' id='impGo' style='flex:1'>Import</button></div>");
   $("#impGo").onclick=async()=>{
     const {questions,errors}=parseImport($("#impText").value);
     if(!questions.length){
@@ -743,8 +953,18 @@ document.addEventListener("click",async e=>{
     else if(act==="nav"){view={name:el.dataset.v};render();}
     else if(act==="logout"){if(await confirmBox("Sign out?","You will need to sign in again to use the app.","Sign Out"))signOut();}
     else if(act==="install"&&deferredInstall){deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;render();}
+    else if(act==="scroll-jobs"){const t=document.getElementById("jobsAnchor");if(t)t.scrollIntoView({behavior:"smooth",block:"start"});}
+    else if(act==="scroll-books"){const t=document.getElementById("booksAnchor");if(t)t.scrollIntoView({behavior:"smooth",block:"start"});}
+    else if(act==="subject-tile"){
+      const name=el.dataset.name;
+      const ts=content.topics.filter(t=>t.name===name);
+      modal("<h3>"+esc(name)+"</h3><p class='muted small'>Choose an exam to practice "+esc(name)+".</p><div class='list' style='margin-top:14px'>"+
+        ts.map(t=>{const sec=sectionById(t.section_id);const n=questionsOf(t.id).length;
+          return '<button class="list-item" data-act="open-topic" data-id="'+t.id+'"><span class="exam-ic sm '+examCls(sec?sec.name:"")+'">'+iconFor(sec?sec.name:"")+'</span><span class="attempt-main"><b>'+esc(sec?sec.name:"")+"</b><span>"+n+" questions</span></span>"+ic("chevR")+"</button>";}).join("")+"</div>");
+    }
+    else if(act==="open-category"){view={name:"category",id};render();}
     else if(act==="open-section"){view={name:"section",id};render();}
-    else if(act==="open-topic"){view={name:"topic",id};render();}
+    else if(act==="open-topic"){closeModal();view={name:"topic",id};render();}
     else if(act==="open-attempt"){view={name:"attempt",id};render();}
     else if(act==="start-setup")startSetup(id,el.dataset.topic||null);
     else if(act==="start-bookmarks")startSetup(null,null,{questions:content.questions.filter(q=>mine.bookmarks.includes(q.id)),sectionName:"Revision",topicName:"Bookmarks"});
@@ -766,7 +986,7 @@ document.addEventListener("click",async e=>{
       }else{mine.bookmarks.push(id);
         if(CLOUD)await cloud.upsert("bookmarks",{user_id:me.id,question_id:id});}
       if(!CLOUD)await local.saveMine();
-      render();toast(i>=0?"Bookmark removed":"Bookmarked 🔖");
+      render();toast(i>=0?"Bookmark removed":"Bookmarked");
     }
     else if(act==="report"){
       const reason=await nameModal("Report Question","What is wrong with this question?");
@@ -785,9 +1005,16 @@ document.addEventListener("click",async e=>{
     }
     /* ---- admin content actions ---- */
     else if(act==="add-job"){
-      const name=await nameModal("Add Job Section","Job name (e.g. SSC GD)");if(!name)return;
-      const s={id:uid(),kind:"job",name,publication_id:null};content.sections.push(s);
-      await saveEntity("sections",s);render();toast("Job section added ✓");
+      const name=await nameModal("Add Exam","Exam name (e.g. SSC GD)");if(!name)return;
+      const s={id:uid(),kind:"job",name,publication_id:null,parent_id:el.dataset.parent||null};
+      content.sections.push(s);
+      await saveEntity("sections",s);render();toast("Exam added ✓");
+    }
+    else if(act==="add-category"){
+      const name=await nameModal("Add Category","Category name");if(!name)return;
+      const s={id:uid(),kind:"category",name,publication_id:null,parent_id:null};
+      content.sections.push(s);
+      await saveEntity("sections",s);render();toast("Category added ✓");
     }
     else if(act==="add-publication"){
       const name=await nameModal("Add Publication","Publication name");if(!name)return;
@@ -798,8 +1025,8 @@ document.addEventListener("click",async e=>{
       if(!content.publications.length)return toast("Add a publication first.");
       modal("<h3>Add Book</h3><label>Book name</label><input id='bkName'>"+
         "<label>Publication</label><select id='bkPub'>"+content.publications.map(p=>"<option value='"+p.id+"'>"+esc(p.name)+"</option>").join("")+"</select>"+
-        "<div class='row' style='margin-top:22px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
-        "<button class='btn gold' id='bkGo' style='flex:1'>Add Book</button></div>");
+        "<div class='row' style='margin-top:22px'><button class='btn btn-ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+        "<button class='btn btn-accent' id='bkGo' style='flex:1'>Add Book</button></div>");
       $("#bkGo").onclick=async()=>{
         const name=$("#bkName").value.trim();if(!name)return toast("Please enter the book name.");
         const s={id:uid(),kind:"book",name,publication_id:$("#bkPub").value};
@@ -856,7 +1083,47 @@ document.addEventListener("click",async e=>{
     else if(act==="import-backup")$("#backupFile").click();
   }catch(err){toast("Error: "+(err.message||err));}
 });
+document.addEventListener("pointerdown",e=>{
+  const el=e.target.closest(".btn,.card,.subject-tile,.topic-card,.exam-chip,.list-item,.opt,.bottomnav button");
+  if(!el||el.disabled)return;
+  const r=el.getBoundingClientRect(),d=Math.max(r.width,r.height)*2;
+  const rip=document.createElement("span");rip.className="ripple";
+  rip.style.width=rip.style.height=d+"px";
+  rip.style.left=(e.clientX-r.left-d/2)+"px";rip.style.top=(e.clientY-r.top-d/2)+"px";
+  el.appendChild(rip);setTimeout(()=>rip.remove(),600);
+});
 document.addEventListener("input",e=>{
+  if(e.target.id==="homeSearch"){
+    const v=e.target.value.trim().toLowerCase();const box=document.getElementById("searchResults");
+    if(!box)return;
+    if(!v){box.innerHTML="";return;}
+    const hits=[];
+    for(const sec of content.sections)if(sec.name.toLowerCase().includes(v))
+      hits.push(sec.kind==="category"
+        ?{label:sec.name,sub:examsOf(sec.id).length+" exams",act:"open-category",id:sec.id,icon:ic(catMeta(sec.name).icon)}
+        :{label:sec.name,sub:sec.kind==="book"?pubName(sec.publication_id):(sectionById(sec.parent_id)?sectionById(sec.parent_id).name:"Exam"),act:"open-section",id:sec.id,icon:iconFor(sec.name)});
+    for(const t of content.topics)if(t.name.toLowerCase().includes(v)){const sec=sectionById(t.section_id);
+      hits.push({label:t.name,sub:sec?sec.name:"",act:"open-topic",id:t.id,icon:ic((SUBJECT_META[t.name]||{}).icon||"book")});}
+    box.innerHTML='<div class="search-results">'+(hits.length?hits.slice(0,8).map(h=>
+      '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
+      :'<div class="empty" style="padding:18px"><b>No results</b><span>Try SSC, Railway, Maths, Khan Sir…</span></div>')+"</div>";
+    return;
+  }
+  if(e.target.id==="examSearch"){
+    const v=e.target.value.trim().toLowerCase();const box=document.getElementById("examSearchResults");
+    if(!box)return;
+    if(!v){box.innerHTML="";return;}
+    const hits=[];
+    for(const c of categories())if(c.name.toLowerCase().includes(v))
+      hits.push({label:c.name,sub:examsOf(c.id).length+" exams",act:"open-category",id:c.id,icon:ic(catMeta(c.name).icon)});
+    for(const ex of content.sections.filter(x=>x.kind==="job"))if(ex.name.toLowerCase().includes(v)){
+      const cat=sectionById(ex.parent_id);
+      hits.push({label:ex.name,sub:cat?cat.name:"Exam",act:"open-section",id:ex.id,icon:iconFor(ex.name)});}
+    box.innerHTML='<div class="search-results" style="margin-bottom:16px">'+(hits.length?hits.slice(0,10).map(h=>
+      '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
+      :'<div class="empty" style="padding:18px"><b>No results</b><span>Try SSC, Banking, NDA, BPSC…</span></div>')+"</div>";
+    return;
+  }
   if(e.target.id==="qSearch"){
     const v=e.target.value.toLowerCase();
     document.querySelectorAll("#qList .qcard").forEach(c=>{
@@ -882,10 +1149,11 @@ document.addEventListener("change",async e=>{
 
 }
 /* ---------------- init ---------------- */
-if(typeof window!=="undefined"){window.addEventListener("offline",()=>toast("📴 You are offline. Your progress is saved on this device."));window.addEventListener("online",()=>toast("✅ Back online."));}
+if(typeof window!=="undefined"){window.addEventListener("offline",()=>toast("You are offline. Your progress is saved on this device."));window.addEventListener("online",()=>toast("Back online."));}
 if(typeof window!=="undefined")window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;if(me)render();});
 async function init(){
   document.title=CFG.APP_NAME||"Mock View";
+  $("#app").innerHTML='<div class="skeleton-wrap"><div class="sk sk-hero"></div><div class="sk sk-line w60"></div><div class="sk sk-card"></div><div class="sk sk-card"></div><div class="sk sk-card"></div></div>';
   if("serviceWorker" in navigator)
     navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});
   try{
