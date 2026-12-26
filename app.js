@@ -1,0 +1,928 @@
+"use strict";
+/* Mock View — vanilla JS PWA. No framework, no SDK: fast on weak networks.
+   Modes: Cloud (Supabase Auth + REST + RLS) when config.js is filled,
+          Local (login + data on this device) until then. Same UI either way. */
+const CFG = (typeof window !== "undefined" && window.APP_CONFIG) || {};
+const CLOUD = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
+const ADMIN_EMAIL = (CFG.ADMIN_EMAIL || "").toLowerCase();
+
+/* ---------------- pure helpers (unit-tested) ---------------- */
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+function uid(){return (typeof crypto!=="undefined"&&crypto.randomUUID)?crypto.randomUUID():"id-"+Date.now()+"-"+Math.random().toString(16).slice(2);}
+function shuffle(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function fmtTime(sec){sec=Math.max(0,Math.round(sec));const m=Math.floor(sec/60),s=sec%60;return m+":"+String(s).padStart(2,"0");}
+/* Bulk import format, one question per block:
+   Question text (may span lines)
+   A) option  B) option  C) option  D) option   (each on its own line)
+   Ans: B
+   Explanation: optional (may span lines)
+   <blank line>                                            */
+function parseImport(text){
+  const out=[],errors=[];
+  const blocks=String(text||"").replace(/\r\n?/g,"\n").split(/\n\s*\n/).map(b=>b.trim()).filter(Boolean);
+  blocks.forEach((block,bi)=>{
+    const lines=block.split("\n").map(l=>l.trim()).filter(Boolean);
+    const opts={};let ans=-1,exp="",tag="",source="",qLines=[],mode="q";
+    for(const line of lines){
+      const om=line.match(/^([A-Da-d])\s*[).:\-]\s*(.+)$/);
+      const am=line.match(/^(?:ans(?:wer)?|correct)\s*[:\-]?\s*([A-Da-d])\b/i);
+      const em=line.match(/^(?:explanation|exp|solution)\s*[:\-]\s*(.*)$/i);
+      if(am){ans="ABCD".indexOf(am[1].toUpperCase());mode="a";}
+      else if(em){exp=em[1];mode="e";}
+      else if(/^tag\s*[:\-]\s*(.+)$/i.test(line)){tag=line.match(/^tag\s*[:\-]\s*(.+)$/i)[1].trim();}
+      else if(/^source\s*[:\-]\s*(.+)$/i.test(line)){source=line.match(/^source\s*[:\-]\s*(.+)$/i)[1].trim();}
+      else if(om&&mode!=="e"){opts[om[1].toUpperCase()]=om[2].trim();mode="o";}
+      else if(mode==="e"){exp+=(exp?"\n":"")+line;}
+      else if(mode==="q"){qLines.push(line);}
+      else{errors.push("Block "+(bi+1)+": unexpected line \""+line.slice(0,40)+"\"");}
+    }
+    const options=["A","B","C","D"].map(k=>opts[k]||"");
+    if(!qLines.length||options.some(o=>!o)||ans<0){errors.push("Block "+(bi+1)+": incomplete (needs question, A-D options and Ans) — skipped.");return;}
+    out.push({question:qLines.join("\n"),options,answer:ans,explanation:exp.trim(),topic_tag:tag,source});
+  });
+  return {questions:out,errors};
+}
+function scoreTest(questions,answers,negMark,marksPerQ){
+  let correct=0,wrong=0,skipped=0;
+  const review=questions.map((q,i)=>{
+    const picked=(answers&&answers[i]!=null)?answers[i]:-1;
+    if(picked<0)skipped++;else if(picked===q.answer)correct++;else wrong++;
+    return {question:q.question,options:q.options,answer:q.answer,picked,explanation:q.explanation||"",questionId:q.id||null};
+  });
+  const total=questions.length;
+  const attempted=correct+wrong;
+  const mpq=marksPerQ||1;const marks=Math.round((correct*mpq-wrong*(negMark||0))*100)/100;
+  return {total,correct,wrong,skipped,marks,maxMarks:total*mpq,negMark:negMark||0,marksPerQ:mpq,
+    accuracy:attempted?Math.round(correct/attempted*100):0,
+    scorePct:total?Math.round(correct/total*100):0,review};
+}
+if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,esc,fmtTime};}
+
+/* ---------------- local storage (IndexedDB) ---------------- */
+const idb={
+  db:null,
+  open(){return new Promise((res,rej)=>{
+    if(idb.db)return res(idb.db);
+    const r=indexedDB.open("govt-mock-test",1);
+    r.onupgradeneeded=()=>r.result.createObjectStore("kv");
+    r.onsuccess=()=>{idb.db=r.result;res(idb.db);};
+    r.onerror=()=>rej(r.error);
+  });},
+  async get(k){const db=await idb.open();return new Promise((res,rej)=>{
+    const q=db.transaction("kv").objectStore("kv").get(k);
+    q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error);});},
+  async set(k,v){const db=await idb.open();return new Promise((res,rej)=>{
+    const q=db.transaction("kv","readwrite").objectStore("kv").put(v,k);
+    q.onsuccess=()=>res();q.onerror=()=>rej(q.error);});}
+};
+
+/* ---------------- app state ---------------- */
+let me=null;                 // {email, id}
+let content={publications:[],sections:[],topics:[],questions:[]};
+let mine={attempts:[],bookmarks:[]};   // bookmarks: question ids
+let view={name:"home"};
+let test=null, timerInt=null, deferredInstall=null, resumeSnap=null;
+const isAdmin=()=>!!me&&me.email.toLowerCase()===ADMIN_EMAIL;
+const $=s=>document.querySelector(s);
+const sectionById=id=>content.sections.find(s=>s.id===id);
+const topicById=id=>content.topics.find(t=>t.id===id);
+const topicsOf=sid=>content.topics.filter(t=>t.section_id===sid);
+const questionsOf=tid=>content.questions.filter(q=>q.topic_id===tid);
+const sectionQCount=sid=>topicsOf(sid).reduce((n,t)=>n+questionsOf(t.id).length,0);
+
+function seedContent(){
+  const pubs=[{id:uid(),name:"Khan Sir Publication"}];
+  const subjects=["Maths","Reasoning","English","GK / GS"];
+  const sections=[],topics=[];
+  for(const job of ["SSC","Railway","Bihar Police"]){
+    const s={id:uid(),kind:"job",name:job,publication_id:null};sections.push(s);
+    for(const sub of subjects)topics.push({id:uid(),section_id:s.id,name:sub});
+  }
+  return {publications:pubs,sections,topics,questions:[]};
+}
+
+/* ---------------- Supabase REST (cloud mode) ---------------- */
+async function sb(path,opts={}){
+  const sess=JSON.parse(localStorage.getItem("sb-session")||"null");
+  const headers={"apikey":CFG.SUPABASE_ANON_KEY,"Content-Type":"application/json",...(opts.headers||{})};
+  if(sess&&sess.access_token)headers.Authorization="Bearer "+sess.access_token;
+  let r=await fetch(CFG.SUPABASE_URL+path,{...opts,headers});
+  if(r.status===401&&!path.includes("/auth/")&&await sbRefresh()){
+    const s2=JSON.parse(localStorage.getItem("sb-session")||"null");
+    if(s2)headers.Authorization="Bearer "+s2.access_token;
+    r=await fetch(CFG.SUPABASE_URL+path,{...opts,headers});
+  }
+  const text=await r.text();
+  let data=null;try{data=text?JSON.parse(text):null;}catch(_){data=text;}
+  if(!r.ok)throw new Error((data&&(data.msg||data.message||data.error_description||data.hint))||("Request failed ("+r.status+")"));
+  return data;
+}
+async function sbRefresh(){
+  const sess=JSON.parse(localStorage.getItem("sb-session")||"null");
+  if(!sess||!sess.refresh_token)return false;
+  try{
+    const d=await sb("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:sess.refresh_token})});
+    localStorage.setItem("sb-session",JSON.stringify(d));return true;
+  }catch(_){localStorage.removeItem("sb-session");return false;}
+}
+const cloud={
+  async signUp(email,password){
+    const d=await sb("/auth/v1/signup?redirect_to="+encodeURIComponent(location.origin+location.pathname),
+      {method:"POST",body:JSON.stringify({email,password})});
+    if(d&&d.access_token){localStorage.setItem("sb-session",JSON.stringify(d));return {user:d.user};}
+    return {needsConfirm:true};
+  },
+  async signIn(email,password){
+    const d=await sb("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email,password})});
+    localStorage.setItem("sb-session",JSON.stringify(d));return {user:d.user};
+  },
+  async reset(email){
+    await sb("/auth/v1/recover",{method:"POST",body:JSON.stringify({email}),
+      headers:{}}).catch(()=>{});
+    // redirect target is set via query param on recover in newer GoTrue:
+    return true;
+  },
+  async signOut(){try{await sb("/auth/v1/logout",{method:"POST"});}catch(_){}localStorage.removeItem("sb-session");},
+  async loadAll(){
+    const [publications,sections,topics,questions,attempts,bookmarks]=await Promise.all([
+      sb("/rest/v1/publications?select=*&order=created_at&limit=1000"),
+      sb("/rest/v1/sections?select=*&order=created_at&limit=1000"),
+      sb("/rest/v1/topics?select=*&order=created_at&limit=5000"),
+      isAdmin()
+        ? sb("/rest/v1/questions?select=*&order=created_at&limit=20000")
+        : sb("/rest/v1/rpc/list_questions",{method:"POST",body:"{}"}),
+      sb("/rest/v1/attempts?select=*&order=created_at.desc&limit=500"),
+      sb("/rest/v1/bookmarks?select=question_id&limit=5000")
+    ]);
+    content={publications,sections,topics,questions};
+    mine={attempts:attempts.filter(a=>a.status==='submitted'),bookmarks:bookmarks.map(b=>b.question_id)};
+  },
+  async upsert(table,row){
+    await sb("/rest/v1/"+table,{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(row)});
+  },
+  async remove(table,id){
+    await sb("/rest/v1/"+table+"?id=eq."+encodeURIComponent(id),{method:"DELETE",headers:{Prefer:"return=minimal"}});
+  }
+};
+
+/* ---------------- local auth + data (local mode) ---------------- */
+async function hashPw(password,saltHex){
+  const enc=new TextEncoder();
+  const key=await crypto.subtle.importKey("raw",enc.encode(password),"PBKDF2",false,["deriveBits"]);
+  const salt=saltHex?Uint8Array.from(saltHex.match(/../g).map(h=>parseInt(h,16))):crypto.getRandomValues(new Uint8Array(16));
+  const bits=await crypto.subtle.deriveBits({name:"PBKDF2",salt,iterations:150000,hash:"SHA-256"},key,256);
+  const hex=a=>[...new Uint8Array(a)].map(b=>b.toString(16).padStart(2,"0")).join("");
+  return {salt:hex(salt),hash:hex(bits)};
+}
+const local={
+  async users(){return (await idb.get("users"))||{};},
+  async signUp(email,password){
+    const users=await local.users();
+    if(users[email])throw new Error("Account already exists. Please sign in.");
+    users[email]=await hashPw(password);
+    await idb.set("users",users);
+    return local.startSession(email);
+  },
+  async signIn(email,password){
+    const users=await local.users();
+    const u=users[email];
+    if(!u)throw new Error("No account with this email. Please create an account first.");
+    const h=await hashPw(password,u.salt);
+    if(h.hash!==u.hash)throw new Error("Wrong password. Please try again.");
+    return local.startSession(email);
+  },
+  startSession(email){
+    localStorage.setItem("local-session",JSON.stringify({email,exp:Date.now()+30*864e5}));
+    return {user:{email,id:email}};
+  },
+  async loadAll(){
+    content=(await idb.get("content"))||null;
+    if(!content){content=seedContent();await idb.set("content",content);}
+    mine=(await idb.get("mine:"+me.email))||{attempts:[],bookmarks:[]};
+  },
+  async saveContent(){await idb.set("content",content);},
+  async saveMine(){await idb.set("mine:"+me.email,mine);}
+};
+
+/* ---------------- persistence ops (mode-agnostic) ---------------- */
+async function saveEntity(table,row){
+  if(CLOUD)await cloud.upsert(table,row);else await local.saveContent();
+}
+async function deleteEntity(table,id){
+  if(CLOUD)await cloud.remove(table,id);else await local.saveContent();
+}
+async function saveMine(){
+  if(!CLOUD)return local.saveMine();
+  // cloud: attempts/bookmarks are written at action time (see submit/bookmark)
+}
+function toast(msg){
+  const t=document.createElement("div");t.className="toast";t.textContent=msg;
+  $("#toastRoot").innerHTML="";$("#toastRoot").appendChild(t);
+  setTimeout(()=>t.remove(),3200);
+}
+function modal(html){$("#modalRoot").innerHTML='<div class="modal-bg" data-act="modal-bg"><div class="modal">'+html+"</div></div>";}
+function closeModal(){$("#modalRoot").innerHTML="";}
+function confirmBox(title,body,okLabel){
+  return new Promise(res=>{
+    modal("<h3>"+esc(title)+"</h3><p class='muted'>"+esc(body)+"</p>"+
+      "<div class='row' style='margin-top:20px'><button class='btn ghost' id='cfNo' style='flex:1'>Cancel</button>"+
+      "<button class='btn gold' id='cfYes' style='flex:1'>"+esc(okLabel||"Yes")+"</button></div>");
+    $("#cfNo").onclick=()=>{closeModal();res(false);};
+    $("#cfYes").onclick=()=>{closeModal();res(true);};
+  });
+}
+const ICONS={SSC:"🏛️",Railway:"🚆","Bihar Police":"👮"};
+const iconFor=name=>ICONS[name]||"📚";
+const pubName=id=>{const p=content.publications.find(x=>x.id===id);return p?p.name:"";};
+function prepPct(sectionName){
+  const a=mine.attempts.filter(x=>x.section_name===sectionName);
+  return a.length?Math.round(a.reduce((n,x)=>n+(x.score_pct||0),0)/a.length):0;
+}
+function weekStrip(){
+  const days=[];const today=new Date();today.setHours(0,0,0,0);
+  for(let i=6;i>=0;i--){
+    const d=new Date(today-i*864e5);
+    const done=mine.attempts.some(a=>{const t=new Date(a.created_at||a.date);t.setHours(0,0,0,0);return t.getTime()===d.getTime();});
+    days.push('<div class="wday'+(done?" done":"")+(i===0?" today":"")+'"><span>'+
+      "SMTWTFS"[d.getDay()]+"</span><b>"+d.getDate()+"</b></div>");
+  }
+  return '<div class="weekstrip">'+days.join("")+"</div>";
+}
+
+/* ---------------- auth screen ---------------- */
+let authMode="in";
+function renderAuth(msg,ok){
+  document.title=CFG.APP_NAME||"Mock Test";
+  $("#app").innerHTML=
+  '<div class="auth"><img class="logo" src="icon.svg" alt="">'+
+  "<h1>"+esc(CFG.APP_NAME||"Mock View")+"</h1>"+
+  '<div class="tag">'+esc(CFG.TAGLINE||"")+"</div>"+
+  '<div class="auth-card"><h2>'+(authMode==="in"?"Welcome back":authMode==="up"?"Create your account":"Reset password")+"</h2>"+
+  '<p class="muted small" style="margin:4px 0 0">'+(authMode==="in"?"Sign in to continue your preparation.":authMode==="up"?"One account for your tests, history and bookmarks.":"Enter your email and we will send a reset link.")+"</p>"+
+  '<label>Email</label><input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com">'+
+  (authMode==="reset"?"":'<label>Password</label><input id="auPass" type="password" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••">')+
+  (msg?'<div class="'+(ok?"okmsg":"err")+'">'+esc(msg)+"</div>":"")+
+  '<button class="btn gold block" id="auGo" style="margin-top:22px">'+(authMode==="in"?"Sign In":authMode==="up"?"Create Account":"Send Reset Link")+"</button>"+
+  (authMode==="in"?'<div class="switch"><button id="auForgot">Forgot password?</button></div>':"")+
+  (CFG.ALLOW_SIGNUP!==false?'<div class="switch">'+(authMode==="in"?'New here? <button id="auSwitch">Create account</button>':'Already have an account? <button id="auSwitch">Sign in</button>')+"</div>":"")+
+  "</div>"+
+  '<div class="note">'+(CLOUD?"Your data is stored securely in the cloud and synced across devices.":"Local Mode: your account and data are stored on this device until cloud setup is complete.")+"</div></div>";
+  const go=async()=>{
+    const email=$("#auEmail").value.trim().toLowerCase();
+    const pass=authMode==="reset"?"":$("#auPass").value;
+    if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return renderAuth("Please enter a valid email address.");
+    if(authMode!=="reset"&&pass.length<6)return renderAuth("Password must be at least 6 characters.");
+    const btn=$("#auGo");btn.disabled=true;btn.textContent="Please wait…";
+    try{
+      if(authMode==="reset"){
+        if(!CLOUD)throw new Error("Password reset by email needs cloud setup. In Local Mode, sign in on this device or create a new account.");
+        await sb("/auth/v1/recover?redirect_to="+encodeURIComponent(location.origin+location.pathname),
+          {method:"POST",body:JSON.stringify({email})});
+        authMode="in";return renderAuth("Reset link sent. Please check your email inbox.",true);
+      }
+      const r=authMode==="in"
+        ?(CLOUD?await cloud.signIn(email,pass):await local.signIn(email,pass))
+        :(CLOUD?await cloud.signUp(email,pass):await local.signUp(email,pass));
+      if(r.needsConfirm){authMode="in";return renderAuth("Account created. Please confirm your email, then sign in.",true);}
+      me={email,id:r.user.id||email};
+      await loadData();view={name:"home"};render();
+      toast("Welcome, "+email.split("@")[0]+"!");
+    }catch(e){renderAuth(e.message||"Something went wrong. Please try again.");}
+  };
+  $("#auGo").onclick=go;
+  $("#app").querySelectorAll("input").forEach(i=>i.addEventListener("keydown",e=>{if(e.key==="Enter")go();}));
+  const sw=$("#auSwitch");if(sw)sw.onclick=()=>{authMode=authMode==="in"?"up":"in";renderAuth();};
+  const fg=$("#auForgot");if(fg)fg.onclick=()=>{authMode="reset";renderAuth();};
+}
+async function loadData(){if(CLOUD)await cloud.loadAll();else await local.loadAll();}
+async function signOut(){
+  if(CLOUD)await cloud.signOut();else localStorage.removeItem("local-session");
+  me=null;test=null;authMode="in";renderAuth();
+}
+
+/* ---------------- shell ---------------- */
+function shell(inner,nav){
+  const admin=isAdmin();
+  return '<div class="topbar"><div class="topbar-in"><img src="icon.svg" alt="">'+
+    '<div><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
+    '<div class="s">'+esc(me.email)+(admin?" • Admin":"")+(CLOUD?"":" • Local Mode")+"</div></div>"+
+    '<div class="sp"></div>'+
+    (deferredInstall?'<button class="iconbtn" data-act="install" title="Install app">⬇️</button>':"")+
+    '<button class="iconbtn" data-act="logout" title="Sign out">⏻</button></div></div>'+
+    '<div class="wrap">'+inner+"</div>"+
+    '<nav class="bottomnav"><div class="bottomnav-in">'+
+    [["home","🏠","Home"],["history","🕘","History"],["bookmarks","🔖","Bookmarks"],["settings","⚙️","Settings"]]
+      .map(([n,ic,lb])=>'<button data-act="nav" data-v="'+n+'" class="'+(nav===n?"on":"")+'"><span class="ic">'+ic+"</span>"+lb+"</button>").join("")+
+    "</div></nav>";
+}
+function render(){
+  clearInterval(timerInt);
+  if(!me)return renderAuth();
+  const v=view.name;
+  if(v==="home")$("#app").innerHTML=shell(homeHTML(),"home");
+  else if(v==="section")$("#app").innerHTML=shell(sectionHTML(view.id),"home");
+  else if(v==="topic")$("#app").innerHTML=shell(topicHTML(view.id),"home");
+  else if(v==="history")$("#app").innerHTML=shell(historyHTML(),"history");
+  else if(v==="bookmarks")$("#app").innerHTML=shell(bookmarksHTML(),"bookmarks");
+  else if(v==="settings")$("#app").innerHTML=shell(settingsHTML(),"settings");
+  else if(v==="attempt")$("#app").innerHTML=shell(attemptHTML(view.id),"history");
+  else if(v==="test")return renderTest();
+  else if(v==="result")$("#app").innerHTML=shell(resultHTML(view.attempt),"history");
+  window.scrollTo(0,0);
+}
+
+/* ---------------- home ---------------- */
+function sectionCard(s){
+  const topics=topicsOf(s.id).length,qs=sectionQCount(s.id);
+  return '<button class="card'+(s.kind==="book"?" bookspine":"")+'" data-act="open-section" data-id="'+s.id+'">'+
+    '<div class="cardrow"><div class="badge">'+iconFor(s.name)+'</div><div style="flex:1;min-width:0"><h3>'+esc(s.name)+"</h3>"+
+    '<div class="muted small">'+(s.kind==="book"?esc(pubName(s.publication_id)):"Subject-wise mock tests")+"</div>"+
+    '<div class="meta"><span class="chip">'+topics+(s.kind==="book"?" Chapters":" Subjects")+'</span>'+
+    '<span class="chip gold">'+qs+' Questions</span></div></div>'+
+    '<div class="ring" style="--p:'+prepPct(s.name)+'"><span>'+prepPct(s.name)+'%</span></div></div></button>';
+}
+function homeHTML(){
+  const jobs=content.sections.filter(s=>s.kind==="job");
+  const books=content.sections.filter(s=>s.kind==="book");
+  const totalQ=content.questions.length;
+  const best=mine.attempts.reduce((m,a)=>Math.max(m,a.score_pct||0),0);
+  const avg=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.score_pct||0),0)/mine.attempts.length):0;
+  let h="";
+  if(resumeSnap)h+='<div class="qcard vf" style="margin-bottom:14px;border-color:var(--gold)"><b>⏸ Resume where you left</b>'+
+    '<div class="muted small">'+esc(resumeSnap.sectionName)+" • "+esc(resumeSnap.topicName)+" • "+
+    Object.keys(resumeSnap.answers||{}).length+"/"+resumeSnap.questions.length+" answered</div>"+
+    '<div class="row" style="margin-top:12px"><button class="btn gold" style="flex:1" data-act="resume">▶ Resume Test</button>'+
+    '<button class="btn ghost" style="flex:1" data-act="discard-resume">Discard</button></div></div>';
+  h+='<div class="hero"><h2>Namaste, '+esc(me.email.split("@")[0])+" 👋</h2>"+
+    "<p>Apni taiyaari jaari rakho — ek mock test roz, selection pakka.</p>"+
+    '<div class="stats">'+
+    "<div class='stat'><b>"+totalQ+"</b><span>Questions</span></div>"+
+    "<div class='stat'><b>"+mine.attempts.length+"</b><span>Tests Given</span></div>"+
+    "<div class='stat'><b>"+avg+"%</b><span>Average</span></div>"+
+    "<div class='stat'><b>"+best+"%</b><span>Best Score</span></div></div></div>"+weekStrip();
+  h+='<div class="sec-head"><h2>🎯 Jobs</h2><div class="sp"></div>'+
+     (isAdmin()?'<button class="btn ghost sm" data-act="add-job">+ Add Job</button>':"")+"</div>";
+  h+=jobs.length?'<div class="jobstrip">'+jobs.map(sectionCard).join("")+"</div>"
+    :'<div class="empty"><div class="big">🎯</div>No job sections yet.</div>';
+  h+='<div class="sec-head"><h2>📚 Books</h2><div class="sp"></div>'+
+     (isAdmin()?'<button class="btn ghost sm" data-act="add-publication">+ Publication</button><button class="btn ghost sm" data-act="add-book">+ Add Book</button>':"")+"</div>";
+  for(const pub of content.publications){
+    const pb=books.filter(b=>b.publication_id===pub.id);
+    h+='<div class="row" style="margin:14px 0 10px"><h3>'+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
+       (isAdmin()?'<div class="sp"></div><button class="btn danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
+    h+=pb.length?'<div class="grid">'+pb.map(sectionCard).join("")+"</div>"
+      :'<div class="empty"><div class="big">📖</div>No books added yet.'+(isAdmin()?" Tap <b>+ Add Book</b> to add the first book.":"")+"</div>";
+  }
+  if(!content.publications.length)h+='<div class="empty"><div class="big">📚</div>No publications yet.</div>';
+  if(mine.attempts.length){
+    h+='<div class="sec-head"><h2>🕘 Recent Tests</h2><div class="sp"></div><button class="btn ghost sm" data-act="nav" data-v="history">View All</button></div><div class="list">'+
+      mine.attempts.slice(0,3).map(attemptItem).join("")+"</div>";
+  }
+  return h;
+}
+function attemptItem(a){
+  const d=new Date(a.created_at||a.date);
+  return '<button class="list-item" data-act="open-attempt" data-id="'+a.id+'"><div style="flex:1;min-width:0">'+
+    "<b>"+esc(a.section_name)+"</b> <span class='muted'>• "+esc(a.topic_name)+"</span>"+
+    '<div class="muted small">'+d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"})+" • "+
+    a.correct+"/"+a.total+" correct • "+fmtTime(a.time_sec||0)+"</div></div>"+
+    '<span class="chip '+((a.score_pct||0)>=60?"green":(a.score_pct||0)>=40?"gold":"red")+'">'+(a.score_pct||0)+"%</span></button>";
+}
+
+/* ---------------- section / topic ---------------- */
+function sectionHTML(id){
+  const s=sectionById(id);if(!s){view={name:"home"};return homeHTML();}
+  const topics=topicsOf(id);
+  let h='<button class="back" data-act="nav" data-v="home">← Back</button>'+
+    '<div class="hero" style="margin-top:6px"><h2>'+iconFor(s.name)+" "+esc(s.name)+"</h2><p>"+
+    (s.kind==="book"?esc(pubName(s.publication_id))+" • Chapter-wise MCQ practice":"Subject-wise MCQ mock tests")+"</p>"+
+    '<div class="stats" style="grid-template-columns:repeat(2,1fr)"><div class="stat"><b>'+topics.length+"</b><span>"+
+    (s.kind==="book"?"Chapters":"Subjects")+'</span></div><div class="stat"><b>'+sectionQCount(id)+"</b><span>Questions</span></div></div></div>";
+  if(sectionQCount(id)>0)
+    h+='<button class="btn gold block" style="margin-top:16px" data-act="start-setup" data-id="'+id+'" data-topic="">▶ Start Full Mock Test</button>';
+  h+='<div class="sec-head"><h2>'+(s.kind==="book"?"Chapters":"Subjects")+'</h2><div class="sp"></div>'+
+     (isAdmin()?'<button class="btn ghost sm" data-act="add-topic" data-id="'+id+'">+ Add '+(s.kind==="book"?"Chapter":"Subject")+"</button>":"")+"</div>";
+  h+=topics.length?'<div class="list">'+topics.map(t=>{
+      const n=questionsOf(t.id).length;
+      return '<div class="list-item"><button style="flex:1;text-align:left;min-width:0" data-act="open-topic" data-id="'+t.id+'">'+
+        "<b>"+esc(t.name)+'</b><div class="muted small">'+n+" questions</div></button>"+
+        (n?'<button class="btn sm" data-act="start-setup" data-id="'+id+'" data-topic="'+t.id+'">▶ Test</button>':"")+
+        (isAdmin()?'<button class="btn danger sm" data-act="del-topic" data-id="'+t.id+'">Delete</button>':"")+"</div>";
+    }).join("")+"</div>"
+    :'<div class="empty"><div class="big">🗂️</div>Nothing here yet.'+(isAdmin()?" Add the first one above.":"")+"</div>";
+  if(isAdmin())
+    h+='<div style="margin-top:26px;text-align:center"><button class="btn danger sm" data-act="del-section" data-id="'+id+'">Delete this '+(s.kind==="book"?"book":"job section")+"</button></div>";
+  return h;
+}
+function topicHTML(id){
+  const t=topicById(id);if(!t){view={name:"home"};return homeHTML();}
+  const s=sectionById(t.section_id);
+  const qs=questionsOf(id);
+  let h='<button class="back" data-act="open-section" data-id="'+t.section_id+'">← '+esc(s?s.name:"Back")+"</button>"+
+    "<h2 style='font-size:1.4rem;margin:4px 0 2px'>"+esc(t.name)+"</h2>"+
+    '<div class="muted small">'+qs.length+" questions</div>";
+  if(qs.length)
+    h+='<button class="btn gold block" style="margin-top:16px" data-act="start-setup" data-id="'+t.section_id+'" data-topic="'+id+'">▶ Start Mock Test</button>';
+  if(isAdmin())
+    h+='<div class="row" style="margin-top:12px"><button class="btn ghost" style="flex:1" data-act="add-question" data-id="'+id+'">+ Add Question</button>'+
+       '<button class="btn ghost" style="flex:1" data-act="import" data-id="'+id+'">⇪ Bulk Import</button></div>';
+  h+='<div class="sec-head"><h2>Questions</h2></div>';
+  if(!qs.length)
+    h+='<div class="empty"><div class="big">📝</div>No questions yet.'+(isAdmin()?" Add questions one by one or bulk import them.":" Content will appear here soon.")+"</div>";
+  else
+    h+='<input id="qSearch" placeholder="🔍 Search questions…" style="margin-bottom:14px"><div class="list" id="qList">'+
+       qs.map((q,i)=>questionItem(q,i)).join("")+"</div>";
+  return h;
+}
+function questionItem(q,i){
+  const bm=mine.bookmarks.includes(q.id);
+  return '<div class="qcard" data-q="'+esc(q.question.toLowerCase())+'"><div class="row"><span class="chip">Q'+(i+1)+"</span>"+
+    '<div class="sp"></div><button data-act="bookmark" data-id="'+q.id+'" title="Bookmark" style="font-size:1.2rem">'+(bm?"🔖":"🏷️")+"</button>"+
+    (isAdmin()?'<button class="btn ghost sm" data-act="edit-question" data-id="'+q.id+'">Edit</button>'+
+               '<button class="btn danger sm" data-act="del-question" data-id="'+q.id+'">Delete</button>':"")+"</div>"+
+    '<div class="qtext" style="margin-top:10px">'+esc(q.question)+"</div>"+
+    q.options.map((o,oi)=>'<div class="opt'+(isAdmin()&&oi===q.answer?" right":"")+'"><span class="k">'+"ABCD"[oi]+"</span><span>"+esc(o)+"</span></div>").join("")+
+    (q.topic_tag||q.source?'<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+
+      (q.topic_tag?'<span class="chip">🏷️ '+esc(q.topic_tag)+"</span>":"")+
+      (q.source?'<span class="chip gold">📖 '+esc(q.source)+"</span>":"")+"</div>":"")+
+    (isAdmin()&&q.explanation?'<div class="exp"><b>Explanation:</b> '+esc(q.explanation)+"</div>":"")+
+    '<div style="margin-top:10px"><button class="btn ghost sm" data-act="report" data-id="'+q.id+'">⚠ Report question</button></div></div>';
+}
+
+/* ---------------- history / bookmarks / settings ---------------- */
+function historyHTML(){
+  let h="<h2 style='font-size:1.4rem'>🕘 Test History</h2><div class='muted small' style='margin:4px 0 16px'>Your past mock tests with full review.</div>";
+  if(!mine.attempts.length)return h+'<div class="empty"><div class="big">🕘</div>No tests given yet. Start your first mock test from Home.</div>';
+  // subject-wise performance
+  const byTopic={};
+  for(const a of mine.attempts){
+    const k=a.section_name+" • "+a.topic_name;
+    byTopic[k]=byTopic[k]||{n:0,sum:0};byTopic[k].n++;byTopic[k].sum+=a.score_pct||0;
+  }
+  h+='<div class="qcard" style="margin-bottom:16px"><h3>📊 Subject Performance</h3>'+
+    Object.entries(byTopic).map(([k,v])=>{const p=Math.round(v.sum/v.n);
+      return '<div style="margin-top:12px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(k)+'</b> <span class="muted small">('+v.n+' tests)</span></span><b>'+p+'%</b></div>'+
+      '<div class="progress"><i style="width:'+p+'%"></i></div></div>';}).join("")+"</div>";
+  return h+'<div class="list">'+mine.attempts.map(attemptItem).join("")+"</div>";
+}
+function bookmarksHTML(){
+  const qs=content.questions.filter(q=>mine.bookmarks.includes(q.id));
+  let h="<h2 style='font-size:1.4rem'>🔖 Bookmarks</h2><div class='muted small' style='margin:4px 0 16px'>Saved questions for quick revision.</div>";
+  if(qs.length)h+='<button class="btn gold block" data-act="start-bookmarks" style="margin-bottom:16px">▶ Practice Bookmarked Questions</button>';
+  return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
+    :'<div class="empty"><div class="big">🔖</div>No bookmarks yet. Tap the tag icon on any question to save it here.</div>');
+}
+function wrongQuestions(){
+  const seen=new Map();
+  for(const a of mine.attempts)for(const r of (a.review||[]))
+    if(r.picked>=0&&r.picked!==r.answer&&r.questionId)seen.set(r.questionId,true);
+  return content.questions.filter(q=>seen.has(q.id));
+}
+function settingsHTML(){
+  return "<h2 style='font-size:1.4rem'>⚙️ Settings</h2>"+
+  '<div class="qcard" style="margin-top:16px"><h3>Account</h3>'+
+  '<p class="muted small" style="margin:6px 0 0">'+esc(me.email)+(isAdmin()?" • Admin":"")+"<br>"+
+  (CLOUD?"Cloud Mode — data syncs across devices.":"Local Mode — data is stored on this device. Cloud setup will enable sync.")+"</p>"+
+  '<button class="btn ghost block" data-act="logout" style="margin-top:16px">Sign Out</button></div>'+
+  '<div class="qcard" style="margin-top:14px"><h3>Revision</h3>'+
+  '<p class="muted small" style="margin:6px 0 0">Questions you got wrong in past tests: <b>'+wrongQuestions().length+"</b></p>"+
+  '<button class="btn gold block" data-act="start-wrong" style="margin-top:14px" '+(wrongQuestions().length?"":"disabled")+'>▶ Revise Wrong Questions</button></div>'+
+  (isAdmin()?'<div class="qcard" style="margin-top:14px"><h3>Content Backup</h3>'+
+  '<p class="muted small" style="margin:6px 0 0">Export or import all content (publications, sections, topics, questions) as JSON.</p>'+
+  '<div class="row" style="margin-top:14px"><button class="btn ghost" style="flex:1" data-act="export">⬇ Export</button>'+
+  '<button class="btn ghost" style="flex:1" data-act="import-backup">⬆ Import</button></div>'+
+  '<input type="file" id="backupFile" accept="application/json" style="display:none"></div>':"")+
+  '<div class="qcard" style="margin-top:14px"><h3>Install App</h3>'+
+  '<p class="muted small" style="margin:6px 0 0">Install this app on your phone home screen for one-tap access.</p>'+
+  (deferredInstall?'<button class="btn gold block" data-act="install" style="margin-top:14px">⬇ Install App</button>'
+    :'<p class="small" style="margin-top:10px">In Chrome, tap <b>⋮ menu → Install app</b> (or Add to Home screen).</p>')+"</div>"+
+  '<p class="muted small" style="text-align:center;margin-top:22px">'+esc(CFG.APP_NAME||"")+" • v"+esc(CFG.VERSION||"1.0.0")+"</p>";
+}
+function reviewHTML(review){
+  return '<div class="list" style="margin-top:16px">'+review.map((r,i)=>{
+    const st=r.picked<0?["Skipped","gold"]:r.picked===r.answer?["Correct","green"]:["Wrong","red"];
+    return '<div class="qcard"><div class="row"><span class="chip">Q'+(i+1)+'</span><span class="chip '+st[1]+'">'+st[0]+"</span>"+
+      (r.time_sec!=null?'<span class="chip">⏱ '+r.time_sec+"s</span>":"")+"</div>"+
+      '<div class="qtext" style="margin-top:10px">'+esc(r.question)+"</div>"+
+      r.options.map((o,oi)=>'<div class="opt'+(oi===r.answer?" right":oi===r.picked?" wrong":"")+'"><span class="k">'+"ABCD"[oi]+"</span><span>"+esc(o)+"</span></div>").join("")+
+      (r.explanation?'<div class="exp"><b>Explanation:</b> '+esc(r.explanation)+"</div>":"")+"</div>";
+  }).join("")+"</div>";
+}
+function resultHTML(a){
+  if(!a)return homeHTML();
+  return '<div style="text-align:center;padding-top:8px"><h2 style="font-size:1.4rem">🎉 Test Completed</h2>'+
+    '<div class="muted small" style="margin-top:4px">'+esc(a.section_name)+" • "+esc(a.topic_name)+"</div>"+
+    '<div class="score-ring" style="--p:'+(a.score_pct||0)+'"><div class="in"><div><b>'+(a.score_pct||0)+'%</b><span class="muted small">'+a.correct+"/"+a.total+" correct</span></div></div></div>"+
+    '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">'+
+    '<span class="chip green">✓ '+a.correct+' Correct</span><span class="chip red">✗ '+a.wrong+' Wrong</span>'+
+    '<span class="chip gold">– '+a.skipped+' Skipped</span><span class="chip">⏱ '+fmtTime(a.time_sec||0)+"</span>"+
+    (a.marks!=null?'<span class="chip">🏆 Marks '+a.marks+"/"+(a.max_marks||a.total)+"</span>":"")+
+    (a.accuracy!=null?'<span class="chip">🎯 Accuracy '+a.accuracy+"%</span>":"")+
+    (a.total?'<span class="chip">⚡ Avg '+Math.round((a.time_sec||0)/a.total)+"s/question</span>":"")+"</div>"+
+    '<div class="row" style="margin-top:20px"><button class="btn ghost" style="flex:1" data-act="nav" data-v="home">Home</button>'+
+    '<button class="btn gold" style="flex:1" data-act="nav" data-v="history">History</button></div></div>'+
+    ((a.review||[]).some(r=>r.picked>=0&&r.picked!==r.answer)
+      ?"<div class='sec-head'><h2>📕 Galtiyon ki Copy</h2><div class='sp'></div>"+
+       "<button class='btn gold sm' data-act='start-wrong'>▶ Revise Mistakes</button></div>"+
+       reviewHTML((a.review||[]).filter(r=>r.picked>=0&&r.picked!==r.answer)):"")+
+    "<div class='sec-head'><h2>Full Review</h2></div>"+reviewHTML(a.review||[]);
+}
+function attemptHTML(id){
+  const a=mine.attempts.find(x=>x.id===id);
+  if(!a)return historyHTML();
+  return '<button class="back" data-act="nav" data-v="history">← History</button>'+resultHTML(a);
+}
+
+/* ---------------- mock test engine ---------------- */
+function startSetup(sectionId,topicId,custom){
+  let pool,sectionName,topicName;
+  if(custom){pool=custom.questions;sectionName=custom.sectionName;topicName=custom.topicName;}
+  else{
+    const s=sectionById(sectionId);
+    pool=topicId?questionsOf(topicId):topicsOf(sectionId).flatMap(t=>questionsOf(t.id));
+    sectionName=s?s.name:"";topicName=topicId?(topicById(topicId)||{}).name:"Full Mock";
+  }
+  if(!pool.length)return toast("No questions available yet.");
+  const def=Math.min(25,pool.length);
+  modal("<div class='admit vf'><div class='admit-head'>🎫 ADMIT CARD</div>"+
+    "<div class='admit-row'><span>Exam</span><b>"+esc(sectionName)+"</b></div>"+
+    "<div class='admit-row'><span>Subject</span><b>"+esc(topicName)+"</b></div>"+
+    "<div class='admit-row'><span>Questions available</span><b>"+pool.length+"</b></div></div>"+
+    "<label>Number of questions</label><input id='tsCount' type='number' min='1' max='"+pool.length+"' value='"+def+"'>"+
+    "<label>Time limit (minutes)</label><input id='tsMins' type='number' min='1' max='300' value='"+def+"'>"+
+    "<label>Mode</label><select id='tsMode'><option value='exam'>Exam Mode — result after submit</option>"+
+    "<option value='practice'>Practice Mode — check each question instantly</option></select>"+
+    "<label>Marks per question</label><input id='tsMpq' type='number' min='0.5' step='0.5' max='10' value='1'>"+
+    "<label>Negative marking (per wrong answer)</label><select id='tsNeg'>"+
+    "<option value='0'>No negative marking</option><option value='0.25'>-0.25 marks</option>"+
+    "<option value='0.5'>-0.50 marks</option><option value='1'>-1 mark</option></select>"+
+    "<div class='row' style='margin-top:22px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+    "<button class='btn gold' id='tsGo' style='flex:1'>Start Test</button></div>");
+  $("#tsGo").onclick=()=>{
+    const count=Math.min(pool.length,Math.max(1,parseInt($("#tsCount").value)||def));
+    const mins=Math.min(300,Math.max(1,parseInt($("#tsMins").value)||def));
+    const neg=parseFloat($("#tsNeg").value)||0;const mode=$("#tsMode").value;const mpq=parseFloat($("#tsMpq").value)||1;
+    closeModal();
+    test={questions:shuffle(pool).slice(0,count),answers:{},marked:{},cur:0,times:{},curSince:Date.now(),
+          negMark:neg,mode,marksPerQ:mpq,checked:{},
+          sectionName,topicName,endsAt:Date.now()+mins*60000,startedAt:Date.now()};
+    view={name:"test"};persistTest();renderTest();
+  };
+}
+async function persistTest(){
+  if(!test||submitting)return;
+  const snap={...test,questions:test.questions.map(q=>({...q}))};
+  try{
+    if(CLOUD){
+      if(!test.attemptId){
+        const row=await sb("/rest/v1/rpc/start_attempt",{method:"POST",body:JSON.stringify({
+          p_section_name:test.sectionName,p_topic_name:test.topicName,
+          p_question_ids:test.questions.map(q=>q.id),p_minutes:Math.round((test.endsAt-test.startedAt)/60000),
+          p_neg_mark:test.negMark,p_marks_per_q:test.marksPerQ,p_mode:test.mode})});
+        test.attemptId=row&&row.id;
+      }else{
+        await sb("/rest/v1/rpc/save_answer",{method:"POST",body:JSON.stringify({
+          p_attempt_id:test.attemptId,
+          p_answers:test.questions.map((_,i)=>test.answers[i]!=null?test.answers[i]:-1)})});
+      }
+      await idb.set("inprogress:"+me.email,snap);
+    }else await idb.set("inprogress:"+me.email,snap);
+  }catch(e){/* autosave is best-effort; timer keeps running */}
+}
+async function clearPersisted(){try{await idb.set("inprogress:"+me.email,null);}catch(_){}}
+function bankTime(){if(!test||!test.curSince)return;const now=Date.now();
+  test.times[test.cur]=(test.times[test.cur]||0)+Math.round((now-test.curSince)/1000);test.curSince=now;}
+function renderTest(){
+  if(!test){view={name:"home"};return render();}
+  const q=test.questions[test.cur],n=test.questions.length;
+  const answered=Object.keys(test.answers).length;
+  $("#app").innerHTML='<div class="testbar"><div class="testbar-in"><div><div style="font-weight:800;color:var(--navy)">'+esc(test.sectionName)+'</div>'+
+    '<div class="muted small">'+esc(test.topicName)+" • "+answered+"/"+n+" answered • "+(test.mode==="practice"?"Practice":"Exam")+" Mode</div></div><div class='sp' style='flex:1'></div>"+
+    '<div class="timer" id="timer">--:--</div></div></div>'+
+    '<div class="wrap testwrap" style="padding-bottom:40px">'+
+    '<div class="progress" style="margin-bottom:16px"><i style="width:'+Math.round(answered/n*100)+'%"></i></div>'+
+    '<div class="qcard"><div class="row"><span class="chip">Question '+(test.cur+1)+" / "+n+"</span></div>"+
+    '<div class="qtext" style="margin-top:14px">'+esc(q.question)+"</div>"+
+    q.options.map((o,oi)=>{
+      let cls=test.answers[test.cur]===oi?" sel":"";
+      if(test.checked[test.cur])cls=oi===q.answer?" right":(test.answers[test.cur]===oi?" wrong":"");
+      return '<button class="opt'+cls+'" data-act="pick" data-i="'+oi+'"><span class="k">'+"ABCD"[oi]+"</span><span>"+esc(o)+"</span></button>";}).join("")+
+    (test.mode==="practice"&&!test.checked[test.cur]
+      ?'<button class="btn gold block" style="margin-top:14px" data-act="check" '+(test.answers[test.cur]==null?"disabled":"")+'>Check Answer</button>':"")+
+    (test.checked[test.cur]&&q.explanation?'<div class="exp"><b>Explanation:</b> '+esc(q.explanation)+"</div>":"")+
+    '<div class="row" style="margin-top:16px;gap:12px"><button class="btn ghost" style="flex:1;padding:14px" data-act="mark">'+(test.marked[test.cur]?"★ Marked":"☆ Mark for Review")+"</button>"+
+    '<button class="btn ghost" style="flex:1;padding:14px" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>✕ Clear Response</button></div></div>'+
+    '<div class="row" style="margin-top:16px"><button class="btn ghost" style="flex:1" data-act="prev" '+(test.cur===0?"disabled":"")+'>← Previous</button>'+
+    (test.cur<n-1?'<button class="btn" style="flex:1" data-act="next">Next →</button>'
+                 :'<button class="btn gold" style="flex:1" data-act="submit">Submit Test</button>')+"</div>"+
+    (test.cur<n-1?'<button class="btn gold block" style="margin-top:10px" data-act="submit">Submit Test</button>':"")+
+    '<div class="sec-head"><h2>Question Palette</h2></div><div class="palette">'+
+    test.questions.map((_,i)=>'<button data-act="jump" data-i="'+i+'" class="'+
+      (i===test.cur?"cur ":"")+(test.answers[i]!=null?"ans":test.marked[i]?"mark":"")+'">'+(i+1)+"</button>").join("")+
+    "</div><p class='muted small' style='margin-top:12px'>Dark = answered • Yellow = marked for review</p></div>";
+  clearInterval(timerInt);
+  const tick=()=>{
+    const left=Math.round((test.endsAt-Date.now())/1000);
+    const el=$("#timer");if(!el)return clearInterval(timerInt);
+    el.textContent="⏱ "+fmtTime(left);el.classList.toggle("low",left<=60);
+    if(left<=0){clearInterval(timerInt);toast("Time up! Submitting…");submitTest(true);}
+  };
+  tick();timerInt=setInterval(tick,500);
+  window.scrollTo(0,0);
+}
+async function checkPractice(){
+  const q=test.questions[test.cur];
+  if(CLOUD&&q.answer==null){
+    try{
+      const r=await sb("/rest/v1/rpc/check_answer",{method:"POST",
+        body:JSON.stringify({p_question_id:q.id,p_picked:test.answers[test.cur]})});
+      q.answer=r.answer;q.explanation=r.explanation||"";
+    }catch(e){return toast("Check failed: "+e.message);}
+  }
+  test.checked[test.cur]=true;persistTest();renderTest();
+}
+let submitting=false;
+async function submitTest(auto){
+  if(!test)return;
+  const att=Object.keys(test.answers).length;
+  const un=test.questions.length-att;
+  const marked=Object.values(test.marked).filter(Boolean).length;
+  if(!auto&&!(await confirmBox("Submit test?",
+    "Attempted: "+att+"  •  Skipped: "+un+"  •  Marked for review: "+marked+
+    ". Once submitted, answers cannot be changed.","Submit")))return;
+  submitting=true;clearInterval(timerInt);bankTime();
+  const answers=test.questions.map((_,i)=>test.answers[i]!=null?test.answers[i]:-1);
+  const r=scoreTest(test.questions,answers,test.negMark,test.marksPerQ);
+  r.review.forEach((rv,i)=>rv.time_sec=test.times[i]||0);
+  const attemptCloudId=test.attemptId||null;
+  const attempt={id:attemptCloudId||uid(),user_id:CLOUD?me.id:undefined,section_name:test.sectionName,topic_name:test.topicName,
+    total:r.total,correct:r.correct,wrong:r.wrong,skipped:r.skipped,score_pct:r.scorePct,
+    marks:r.marks,max_marks:r.maxMarks,neg_mark:r.negMark,marks_per_q:r.marksPerQ,mode:test.mode,accuracy:r.accuracy,
+    time_sec:Math.round((Date.now()-test.startedAt)/1000),review:r.review,created_at:new Date().toISOString()};
+  test=null;
+  try{
+    if(CLOUD&&attemptCloudId){
+      const r2=await sb("/rest/v1/rpc/submit_attempt",{method:"POST",
+        body:JSON.stringify({p_attempt_id:attemptCloudId,p_answers:answers})});
+      Object.assign(attempt,r2);
+    }else if(CLOUD){
+      await cloud.upsert("attempts",attempt);
+    }
+  }catch(e){toast("Submit save failed: "+e.message);}
+  mine.attempts.unshift(attempt);
+  if(!CLOUD)await local.saveMine();
+  await clearPersisted();submitting=false;
+  view={name:"result",attempt};render();
+}
+
+/* ---------------- admin modals ---------------- */
+function nameModal(title,label,initial){
+  return new Promise(res=>{
+    modal("<h3>"+esc(title)+"</h3><label>"+esc(label)+"</label><input id='nmVal' value='"+esc(initial||"")+"'>"+
+      "<div class='row' style='margin-top:22px'><button class='btn ghost' id='nmNo' style='flex:1'>Cancel</button>"+
+      "<button class='btn gold' id='nmYes' style='flex:1'>Save</button></div>");
+    $("#nmVal").focus();
+    $("#nmNo").onclick=()=>{closeModal();res(null);};
+    $("#nmYes").onclick=()=>{const v=$("#nmVal").value.trim();closeModal();res(v||null);};
+  });
+}
+function questionModal(topicId,existing){
+  const q=existing||{question:"",options:["","","",""],answer:0,explanation:""};
+  modal("<h3>"+(existing?"Edit Question":"Add Question")+"</h3>"+
+    "<label>Question</label><textarea id='qText' rows='3'>"+esc(q.question)+"</textarea>"+
+    q.options.map((o,i)=>"<label>Option "+"ABCD"[i]+"</label><input id='qOpt"+i+"' value='"+esc(o)+"'>").join("")+
+    "<label>Correct answer</label><select id='qAns'>"+[0,1,2,3].map(i=>"<option value='"+i+"'"+(q.answer===i?" selected":"")+">Option "+"ABCD"[i]+"</option>").join("")+"</select>"+
+    "<label>Explanation (optional)</label><textarea id='qExp' rows='2'>"+esc(q.explanation||"")+"</textarea>"+
+    "<label>Topic tag (for weak-topic analysis)</label><input id='qTag' value='"+esc(q.topic_tag||"")+"' placeholder='e.g. Percentage'>"+
+    "<label>Source (book / page / publication)</label><input id='qSource' value='"+esc(q.source||"")+"' placeholder='e.g. Khan Sir Maths, Page 42'>"+
+    "<div class='row' style='margin-top:22px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+    "<button class='btn gold' id='qSave' style='flex:1'>Save Question</button></div>");
+  $("#qSave").onclick=async()=>{
+    const row={id:existing?existing.id:uid(),topic_id:topicId,question:$("#qText").value.trim(),
+      options:[0,1,2,3].map(i=>$("#qOpt"+i).value.trim()),answer:parseInt($("#qAns").value),
+      explanation:$("#qExp").value.trim(),topic_tag:$("#qTag").value.trim(),source:$("#qSource").value.trim()};
+    if(!row.question||row.options.some(o=>!o))return toast("Please fill the question and all 4 options.");
+    try{
+      if(existing)Object.assign(existing,row);else content.questions.push(row);
+      await saveEntity("questions",row);closeModal();render();toast("Question saved ✓");
+    }catch(e){toast("Save failed: "+e.message);}
+  };
+}
+function importModal(topicId){
+  modal("<h3>⇪ Bulk Import Questions</h3><p class='muted small'>Paste questions in this format. Leave one blank line between questions.</p>"+
+    "<pre class='small' style='background:#f4f7ff;border-radius:10px;padding:12px;overflow:auto'>Question text here?\nA) First option\nB) Second option\nC) Third option\nD) Fourth option\nAns: B\nExplanation: Why B is correct.</pre>"+
+    "<label>Paste questions</label><textarea id='impText' rows='10' placeholder='Paste here…'></textarea>"+
+    "<div id='impMsg'></div>"+
+    "<div class='row' style='margin-top:18px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+    "<button class='btn gold' id='impGo' style='flex:1'>Import</button></div>");
+  $("#impGo").onclick=async()=>{
+    const {questions,errors}=parseImport($("#impText").value);
+    if(!questions.length){
+      $("#impMsg").innerHTML="<div class='err'>No valid questions found. "+esc(errors[0]||"Check the format and try again.")+"</div>";return;
+    }
+    const btn=$("#impGo");btn.disabled=true;btn.textContent="Importing…";
+    try{
+      const rows=questions.map(q=>({id:uid(),topic_id:topicId,...q}));
+      if(CLOUD)await cloud.upsert("questions",rows);
+      content.questions.push(...rows);
+      if(!CLOUD)await local.saveContent();
+      closeModal();render();
+      toast(rows.length+" question(s) imported ✓"+(errors.length?" ("+errors.length+" skipped)":""));
+    }catch(e){btn.disabled=false;btn.textContent="Import";toast("Import failed: "+e.message);}
+  };
+}
+
+/* ---------------- global actions ---------------- */
+if(typeof document!=="undefined"){
+document.addEventListener("click",async e=>{
+  const el=e.target.closest("[data-act]");if(!el)return;
+  const act=el.dataset.act,id=el.dataset.id;
+  try{
+    if(act==="modal-bg"&&e.target===el)closeModal();
+    else if(act==="close-modal")closeModal();
+    else if(act==="nav"){view={name:el.dataset.v};render();}
+    else if(act==="logout"){if(await confirmBox("Sign out?","You will need to sign in again to use the app.","Sign Out"))signOut();}
+    else if(act==="install"&&deferredInstall){deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;render();}
+    else if(act==="open-section"){view={name:"section",id};render();}
+    else if(act==="open-topic"){view={name:"topic",id};render();}
+    else if(act==="open-attempt"){view={name:"attempt",id};render();}
+    else if(act==="start-setup")startSetup(id,el.dataset.topic||null);
+    else if(act==="start-bookmarks")startSetup(null,null,{questions:content.questions.filter(q=>mine.bookmarks.includes(q.id)),sectionName:"Revision",topicName:"Bookmarks"});
+    else if(act==="start-wrong")startSetup(null,null,{questions:wrongQuestions(),sectionName:"Revision",topicName:"Wrong Questions"});
+    else if(act==="pick"){if(test.checked[test.cur])return;test.answers[test.cur]=parseInt(el.dataset.i);persistTest();renderTest();}
+    else if(act==="next"){bankTime();test.cur++;renderTest();}
+    else if(act==="prev"){bankTime();test.cur--;renderTest();}
+    else if(act==="jump"){bankTime();test.cur=parseInt(el.dataset.i);renderTest();}
+    else if(act==="mark"){test.marked[test.cur]=!test.marked[test.cur];persistTest();renderTest();}
+    else if(act==="check"){await checkPractice();}
+    else if(act==="clear"){delete test.answers[test.cur];persistTest();renderTest();}
+    else if(act==="submit")submitTest(false);
+    else if(act==="resume"){test=resumeSnap;resumeSnap=null;test.curSince=Date.now();view={name:"test"};renderTest();}
+    else if(act==="discard-resume"){resumeSnap=null;await clearPersisted();render();}
+    else if(act==="bookmark"){
+      const i=mine.bookmarks.indexOf(id);
+      if(i>=0){mine.bookmarks.splice(i,1);
+        if(CLOUD)await sb("/rest/v1/bookmarks?user_id=eq."+me.id+"&question_id=eq."+id,{method:"DELETE",headers:{Prefer:"return=minimal"}});
+      }else{mine.bookmarks.push(id);
+        if(CLOUD)await cloud.upsert("bookmarks",{user_id:me.id,question_id:id});}
+      if(!CLOUD)await local.saveMine();
+      render();toast(i>=0?"Bookmark removed":"Bookmarked 🔖");
+    }
+    else if(act==="report"){
+      const reason=await nameModal("Report Question","What is wrong with this question?");
+      if(!reason)return;
+      if(CLOUD)await sb("/rest/v1/question_reports",{method:"POST",headers:{Prefer:"return=minimal"},
+        body:JSON.stringify({question_id:id,reason})});
+      else{const reps=(await idb.get("reports"))||[];reps.push({question_id:id,reason,by:me.email,at:Date.now()});await idb.set("reports",reps);}
+      toast("Report sent. Thank you ✓");
+    }
+    else if(act==="del-attempt"){
+      if(await confirmBox("Delete attempt?","This test result will be removed from your history.","Delete")){
+        mine.attempts=mine.attempts.filter(a=>a.id!==id);
+        if(CLOUD)await cloud.remove("attempts",id);else await local.saveMine();
+        view={name:"history"};render();
+      }
+    }
+    /* ---- admin content actions ---- */
+    else if(act==="add-job"){
+      const name=await nameModal("Add Job Section","Job name (e.g. SSC GD)");if(!name)return;
+      const s={id:uid(),kind:"job",name,publication_id:null};content.sections.push(s);
+      await saveEntity("sections",s);render();toast("Job section added ✓");
+    }
+    else if(act==="add-publication"){
+      const name=await nameModal("Add Publication","Publication name");if(!name)return;
+      const p={id:uid(),name};content.publications.push(p);
+      await saveEntity("publications",p);render();toast("Publication added ✓");
+    }
+    else if(act==="add-book"){
+      if(!content.publications.length)return toast("Add a publication first.");
+      modal("<h3>Add Book</h3><label>Book name</label><input id='bkName'>"+
+        "<label>Publication</label><select id='bkPub'>"+content.publications.map(p=>"<option value='"+p.id+"'>"+esc(p.name)+"</option>").join("")+"</select>"+
+        "<div class='row' style='margin-top:22px'><button class='btn ghost' data-act='close-modal' style='flex:1'>Cancel</button>"+
+        "<button class='btn gold' id='bkGo' style='flex:1'>Add Book</button></div>");
+      $("#bkGo").onclick=async()=>{
+        const name=$("#bkName").value.trim();if(!name)return toast("Please enter the book name.");
+        const s={id:uid(),kind:"book",name,publication_id:$("#bkPub").value};
+        content.sections.push(s);await saveEntity("sections",s);closeModal();render();toast("Book added ✓");
+      };
+    }
+    else if(act==="add-topic"){
+      const s=sectionById(id);
+      const name=await nameModal("Add "+(s.kind==="book"?"Chapter":"Subject"),(s.kind==="book"?"Chapter":"Subject")+" name");if(!name)return;
+      const t={id:uid(),section_id:id,name};content.topics.push(t);
+      await saveEntity("topics",t);render();toast("Added ✓");
+    }
+    else if(act==="add-question")questionModal(id,null);
+    else if(act==="edit-question"){
+      const q=content.questions.find(x=>x.id===id);if(q)questionModal(q.topic_id,q);
+    }
+    else if(act==="import")importModal(id);
+    else if(act==="del-question"){
+      if(await confirmBox("Delete question?","This question will be permanently removed.","Delete")){
+        content.questions=content.questions.filter(q=>q.id!==id);
+        await deleteEntity("questions",id);render();toast("Question deleted");
+      }
+    }
+    else if(act==="del-topic"){
+      const t=topicById(id);
+      if(await confirmBox("Delete "+(t?t.name:"")+"?","All its questions will also be deleted.","Delete")){
+        content.questions=content.questions.filter(q=>q.topic_id!==id);
+        content.topics=content.topics.filter(x=>x.id!==id);
+        await deleteEntity("topics",id);render();toast("Deleted");
+      }
+    }
+    else if(act==="del-section"){
+      const s=sectionById(id);
+      if(await confirmBox("Delete "+(s?s.name:"")+"?","All its subjects/chapters and questions will also be deleted.","Delete")){
+        const tids=topicsOf(id).map(t=>t.id);
+        content.questions=content.questions.filter(q=>!tids.includes(q.topic_id));
+        content.topics=content.topics.filter(t=>t.section_id!==id);
+        content.sections=content.sections.filter(x=>x.id!==id);
+        await deleteEntity("sections",id);view={name:"home"};render();toast("Deleted");
+      }
+    }
+    else if(act==="del-publication"){
+      if(content.sections.some(s=>s.publication_id===id))return toast("Delete its books first.");
+      if(await confirmBox("Delete publication?","This publication will be removed.","Delete")){
+        content.publications=content.publications.filter(p=>p.id!==id);
+        await deleteEntity("publications",id);render();toast("Deleted");
+      }
+    }
+    else if(act==="export"){
+      const blob=new Blob([JSON.stringify(content,null,2)],{type:"application/json"});
+      const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+      a.download="mock-test-content-backup.json";a.click();URL.revokeObjectURL(a.href);
+    }
+    else if(act==="import-backup")$("#backupFile").click();
+  }catch(err){toast("Error: "+(err.message||err));}
+});
+document.addEventListener("input",e=>{
+  if(e.target.id==="qSearch"){
+    const v=e.target.value.toLowerCase();
+    document.querySelectorAll("#qList .qcard").forEach(c=>{
+      c.style.display=c.dataset.q.includes(v)?"":"none";});
+  }
+});
+document.addEventListener("change",async e=>{
+  if(e.target.id!=="backupFile"||!e.target.files[0])return;
+  try{
+    const data=JSON.parse(await e.target.files[0].text());
+    if(!data.publications||!data.sections||!data.topics||!data.questions)throw new Error("Invalid backup file.");
+    if(!(await confirmBox("Import backup?","Current content will be replaced by the backup.","Import")))return;
+    content=data;
+    if(CLOUD){
+      for(const t of ["questions","topics","sections","publications"])
+        await sb("/rest/v1/"+t+"?id=not.is.null",{method:"DELETE",headers:{Prefer:"return=minimal"}});
+      for(const t of ["publications","sections","topics","questions"])
+        if(content[t].length)await cloud.upsert(t,content[t]);
+    }else await local.saveContent();
+    render();toast("Backup imported ✓");
+  }catch(err){toast("Import failed: "+err.message);}
+});
+
+}
+/* ---------------- init ---------------- */
+if(typeof window!=="undefined"){window.addEventListener("offline",()=>toast("📴 You are offline. Your progress is saved on this device."));window.addEventListener("online",()=>toast("✅ Back online."));}
+if(typeof window!=="undefined")window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;if(me)render();});
+async function init(){
+  document.title=CFG.APP_NAME||"Mock View";
+  if("serviceWorker" in navigator)
+    navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});
+  try{
+    if(CLOUD){
+      // password-reset / confirmation links land here with tokens in the hash
+      if(location.hash.includes("access_token")){
+        const p=new URLSearchParams(location.hash.slice(1));
+        localStorage.setItem("sb-session",JSON.stringify({
+          access_token:p.get("access_token"),refresh_token:p.get("refresh_token")}));
+        if(p.get("type")==="recovery")localStorage.setItem("sb-recovery","1");
+        history.replaceState(null,"",location.pathname);
+      }
+      let sess=JSON.parse(localStorage.getItem("sb-session")||"null");
+      if(sess){
+        try{
+          const u=await sb("/auth/v1/user");
+          me={email:u.email,id:u.id};
+        }catch(_){
+          if(await sbRefresh()){
+            const u=await sb("/auth/v1/user");me={email:u.email,id:u.id};
+          }
+        }
+      }
+    }else{
+      const sess=JSON.parse(localStorage.getItem("local-session")||"null");
+      if(sess&&sess.exp>Date.now())me={email:sess.email,id:sess.email};
+    }
+    if(me){await loadData();
+      if(localStorage.getItem("sb-recovery")){
+        localStorage.removeItem("sb-recovery");
+        const np=await nameModal("Set New Password","New password (min 6 characters)");
+        if(np&&np.length>=6){
+          try{await sb("/auth/v1/user",{method:"PUT",body:JSON.stringify({password:np})});toast("Password updated ✓");}
+          catch(e){toast("Password update failed: "+e.message);}
+        }
+      }
+      resumeSnap=(await idb.get('inprogress:'+me.email))||null;if(resumeSnap&&resumeSnap.endsAt<Date.now())resumeSnap=null;render();}else renderAuth();
+  }catch(e){renderAuth("Could not load data: "+e.message);}
+}
+if(typeof document!=="undefined")init();
