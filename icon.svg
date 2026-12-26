@@ -1,9 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="110" fill="#07332f"/>
-  <path d="M84 168V104a20 20 0 0 1 20-20h64" fill="none" stroke="#f5a623" stroke-width="30" stroke-linecap="round"/>
-  <path d="M344 84h64a20 20 0 0 1 20 20v64" fill="none" stroke="#f5a623" stroke-width="30" stroke-linecap="round"/>
-  <path d="M428 344v64a20 20 0 0 1-20 20h-64" fill="none" stroke="#f5a623" stroke-width="30" stroke-linecap="round"/>
-  <path d="M168 428h-64a20 20 0 0 1-20-20v-64" fill="none" stroke="#f5a623" stroke-width="30" stroke-linecap="round"/>
-  <path d="M156 356V176l100 104 100-104v180" fill="none" stroke="#ffffff" stroke-width="44" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="256" cy="256" r="17" fill="#f5a623"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b3d91"/>
+      <stop offset=".58" stop-color="#072a63"/>
+      <stop offset="1" stop-color="#041a42"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <!-- focus-ring corners: Mock View identity -->
+  <path d="M52 128V76a24 24 0 0 1 24-24h52" fill="none" stroke="#ffc400" stroke-width="17" stroke-linecap="round"/>
+  <path d="M384 52h52a24 24 0 0 1 24 24v52" fill="none" stroke="#ffc400" stroke-width="17" stroke-linecap="round"/>
+  <!-- target rings -->
+  <circle cx="238" cy="212" r="118" fill="none" stroke="#ffffff" stroke-width="34"/>
+  <circle cx="238" cy="212" r="64" fill="none" stroke="#ffffff" stroke-width="30"/>
+  <circle cx="238" cy="212" r="24" fill="#ffc400"/>
+  <!-- arrow into the target -->
+  <path d="M238 212 392 72" stroke="#ffc400" stroke-width="30" stroke-linecap="round"/>
+  <path d="M392 72l-64 8 34 34z" fill="#ffc400"/>
+  <path d="M392 72l-8 64-34-34z" fill="#ffd34d"/>
+  <!-- open book -->
+  <path d="M256 356c-38-30-88-40-142-32v88c54-8 104 2 142 32 38-30 88-40 142-32v-88c-54-8-104 2-142 32z" fill="#ffffff"/>
+  <path d="M256 356v88" stroke="#072a63" stroke-width="13" stroke-linecap="round"/>
+  <path d="M114 412c54-8 104 2 142 32 38-30 88-40 142-32v22c-54-8-104 2-142 32-38-30-88-40-142-32z" fill="#ffc400"/>
 </svg>

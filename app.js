@@ -47,7 +47,7 @@ function scoreTest(questions,answers,negMark,marksPerQ){
   const review=questions.map((q,i)=>{
     const picked=(answers&&answers[i]!=null)?answers[i]:-1;
     if(picked<0)skipped++;else if(picked===q.answer)correct++;else wrong++;
-    return {question:q.question,options:q.options,answer:q.answer,picked,explanation:q.explanation||"",questionId:q.id||null};
+    return {question:q.question,options:q.options,answer:q.answer,picked,explanation:q.explanation||"",questionId:q.id||null,topic_tag:q.topic_tag||""};
   });
   const total=questions.length;
   const attempted=correct+wrong;
@@ -311,6 +311,9 @@ const PATHS={
  user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>',
  mail:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
  moon:'<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
+ help:'<circle cx="12" cy="12" r="9"/><path d="M9.5 9.3A2.6 2.6 0 1 1 12 12.6V14"/><path d="M12 17.2h.01" stroke-width="2.8"/>',
+ info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6h.01" stroke-width="2.8"/>',
+ list:'<path d="M8.5 6h12M8.5 12h12M8.5 18h12"/><path d="M4 6h.01M4 12h.01M4 18h.01" stroke-width="2.8"/>',
  sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/>'
 };
 const ic=(n,cls)=>'<svg class="ic '+(cls||"")+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(PATHS[n]||PATHS.book)+"</svg>";
@@ -329,7 +332,7 @@ function applyTheme(t){
   if(typeof document==="undefined")return;
   document.documentElement.dataset.theme=t;
   const meta=document.querySelector('meta[name="theme-color"]');
-  if(meta)meta.setAttribute("content",t==="dark"?"#0b1412":"#063b33");
+  if(meta)meta.setAttribute("content",t==="dark"?"#061631":"#072a63");
 }
 function setTheme(t){
   try{localStorage.setItem("mv-theme",t);}catch(_){}
@@ -394,8 +397,8 @@ function renderAuth(msg,ok){
   (authMode==="reset"?"":'<label>Password</label><div class="field">'+ic("shield")+'<input id="auPass" type="password" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••"></div>')+
   (msg?'<div class="'+(ok?"okmsg":"err")+'">'+esc(msg)+"</div>":"")+
   '<button class="btn btn-primary block" id="auGo" style="margin-top:22px">'+(authMode==="in"?"Sign In":authMode==="up"?"Create Account":"Send Reset Link")+"</button>"+
-  (authMode==="in"?'<div class="switch"><button id="auForgot">Forgot password?</button></div>':"")+
-  (CFG.ALLOW_SIGNUP!==false?'<div class="switch">'+(authMode==="in"?'New here? <button id="auSwitch">Create account</button>':'Already have an account? <button id="auSwitch">Sign in</button>')+"</div>":"")+
+  (authMode==="in"?'<div class="auth-switch"><button id="auForgot">Forgot password?</button></div>':"")+
+  (CFG.ALLOW_SIGNUP!==false?'<div class="auth-switch">'+(authMode==="in"?'New here? <button id="auSwitch">Create account</button>':'Already have an account? <button id="auSwitch">Sign in</button>')+"</div>":"")+
   '<div class="note">'+(CLOUD?"Your data is stored securely in the cloud and synced across devices.":"Local Mode: your account and data are stored on this device until cloud setup is complete.")+"</div>"+
   "</div></div></div>";
   const rememberDraft=()=>{
@@ -517,16 +520,50 @@ function subjectTiles(){
       return '<button class="subject-tile '+meta.cls+'" style="--i:'+i+'" data-act="subject-tile" data-name="'+esc(n)+'">'+
         '<span class="subject-ic">'+ic(meta.icon)+"</span><b>"+esc(n)+"</b><span>"+qs+" questions</span></button>";}).join("")+"</div>";
 }
+
+function streakDays(){
+  const days=new Set(mine.attempts.map(a=>{const d=new Date(a.created_at||a.date);d.setHours(0,0,0,0);return d.getTime();}));
+  const today=new Date();today.setHours(0,0,0,0);
+  let cur=today.getTime();
+  if(!days.has(cur))cur-=864e5;
+  let n=0;while(days.has(cur)){n++;cur-=864e5;}
+  return n;
+}
+function levelLabel(){
+  const n=mine.attempts.length;
+  return n>=25?"Advanced Learner":n>=10?"Regular Learner":n>=3?"Growing Learner":"Beginner Learner";
+}
+/* Recommended = real topics that actually have questions, weakest first
+   (attempted topics by lowest score, then untouched topics). */
+function recommendedTopics(){
+  const rows=[];
+  for(const t of content.topics){
+    const sec=sectionById(t.section_id);
+    if(!sec||sec.kind!=="job")continue;
+    const qs=questionsOf(t.id).length;if(!qs)continue;
+    const atts=mine.attempts.filter(a=>a.section_name===sec.name&&a.topic_name===t.name);
+    const pct=atts.length?Math.round(atts.reduce((n,a)=>n+(a.score_pct||0),0)/atts.length):null;
+    rows.push({t,sec,qs,pct});
+  }
+  rows.sort((a,b)=>{
+    if(a.pct!=null&&b.pct!=null)return a.pct-b.pct;
+    if(a.pct!=null)return -1;
+    if(b.pct!=null)return 1;
+    return b.qs-a.qs;
+  });
+  return rows;
+}
 function homeHTML(){
-  const jobs=content.sections.filter(s=>s.kind==="job");
   const books=content.sections.filter(s=>s.kind==="book");
   const wrong=wrongQuestions().length;
   const acc=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/mine.attempts.length):0;
   const today=new Date();today.setHours(0,0,0,0);
   const doneToday=mine.attempts.some(a=>{const t=new Date(a.created_at||a.date);t.setHours(0,0,0,0);return t.getTime()===today.getTime();});
-  let h='<div class="greet"><div><h2>नमस्ते, '+esc(prettyName())+'</h2>'+
-    '<p>'+(doneToday?"आज का mock test पूरा हुआ — बढ़िया!":"आज का लक्ष्य: 1 mock test")+"</p></div>"+
-    '<span class="streak">'+ic("flame")+"<b>"+mine.attempts.length+"</b><span>tests</span></span></div>";
+  const rec=recommendedTopics();
+  const feat=rec[0]||null;
+  let h='<div class="hello-card"><div class="hello-main"><h2>Hello, '+esc(prettyName())+'!</h2>'+
+    '<p>'+(doneToday?"आज का mock test पूरा हुआ — बढ़िया! लक्ष्य के साथ आगे बढ़ो।":"Let's achieve your goal together — आज का लक्ष्य: 1 mock test")+"</p></div>"+
+    '<button class="iconbtn hello-bell" data-act="nav" data-v="history" title="My attempts">'+ic("bell")+(mine.attempts.length?'<i class="dot"></i>':"")+"</button></div>";
   h+='<div class="searchbar">'+ic("search")+'<input id="homeSearch" placeholder="Search exam, subject, book…" autocomplete="off"></div>'+
      '<div id="searchResults"></div>';
   if(resumeSnap)h+='<div class="resume-card vf"><div class="resume-ic">'+ic("play")+'</div><div class="resume-main"><b>Resume where you left</b>'+
@@ -534,25 +571,41 @@ function homeHTML(){
     Object.keys(resumeSnap.answers||{}).length+"/"+resumeSnap.questions.length+" answered</span></div>"+
     '<div class="resume-btns"><button class="btn btn-primary sm" data-act="resume">Resume</button>'+
     '<button class="btn btn-ghost sm" data-act="discard-resume">Discard</button></div></div>';
-  h+='<div class="hero"><div class="hero-rings" aria-hidden="true"><i></i><i></i><i></i></div>'+
-    '<span class="hero-kicker">'+ic("target")+" Government Job Mock Tests</span>"+
-    "<h2>All Government Exams</h2>"+
-    "<p>SSC, Railway, Banking, Defence, Police, UPSC, State PSC और Teaching — subject-wise और book-wise MCQ practice, असली CBT जैसा interface।</p>"+
-    '<div class="hero-cta"><button class="btn btn-accent" data-act="scroll-jobs">'+ic("play")+" Start Mock Test</button>"+
-    '<button class="btn btn-hero-ghost" data-act="scroll-books">'+ic("book")+" Books</button></div></div>";
-  h+='<div class="banner"><div class="banner-track">'+
-    '<div class="banner-slide bs-1"><span class="bs-ic">'+ic("book")+'</span><div><b>Book-wise Practice</b><span>Khan Sir Publication से शुरुआत — publication, book, chapter के हिसाब से MCQ</span></div></div>'+
-    '<div class="banner-slide bs-2"><span class="bs-ic">'+ic("note")+'</span><div><b>Galtiyon ki Copy</b><span>गलत सवाल अलग list में — एक tap पर revision'+(wrong?" ("+wrong+" pending)":"")+"</span></div></div>"+
-    '<div class="banner-slide bs-3"><span class="bs-ic">'+ic("clock")+'</span><div><b>CBT Exam Interface</b><span>Timer, question palette, mark for review और negative marking</span></div></div>'+
-    '</div><div class="banner-dots"><i class="on"></i><i></i><i></i></div></div>';
-  h+='<div class="stats-row">'+
-    '<div class="stat-card"><span class="stat-ic st-1">'+ic("target")+'</span><b data-count="'+mine.attempts.length+'">0</b><span>Tests Taken</span></div>'+
-    '<div class="stat-card"><span class="stat-ic st-2">'+ic("zap")+'</span><b data-count="'+acc+'" data-suffix="%">0%</b><span>Accuracy</span></div>'+
-    '<button class="stat-card" data-act="start-wrong" '+(wrong?"":"disabled")+'><span class="stat-ic st-3">'+ic("note")+'</span><b data-count="'+wrong+'">0</b><span>Mistakes Pending</span></button></div>';
+  if(feat){
+    h+='<div class="featured"><div class="featured-main"><span class="featured-kicker">'+ic("target")+" Featured Mock Test</span>"+
+      "<h2>"+esc(feat.sec.name)+"</h2><p>"+esc(feat.t.name)+" • "+feat.qs+" questions ready"+
+      (feat.pct!=null?" • your score "+feat.pct+"% — improve it":"")+"</p>"+
+      '<button class="btn btn-accent" data-act="start-setup" data-id="'+feat.sec.id+'" data-topic="'+feat.t.id+'">Start Now '+ic("chevR")+"</button></div>"+
+      '<img class="featured-logo" src="icon.svg" alt=""></div>';
+  }else{
+    h+='<div class="featured"><div class="featured-main"><span class="featured-kicker">'+ic("target")+" Government Job Mock Tests</span>"+
+      "<h2>All Government Exams</h2><p>SSC, Railway, Banking, Defence, Police, UPSC, State PSC और Teaching — subject-wise और book-wise MCQ practice, असली CBT जैसा interface।</p>"+
+      '<div class="hero-cta"><button class="btn btn-accent" data-act="scroll-jobs">Start Now '+ic("chevR")+"</button>"+
+      '<button class="btn btn-hero-ghost" data-act="scroll-books">'+ic("book")+" Books</button></div></div>"+
+      '<img class="featured-logo" src="icon.svg" alt=""></div>';
+  }
+  h+='<div class="quick-row">'+
+    '<button class="quick" data-act="scroll-jobs"><span class="quick-ic q1">'+ic("check")+"</span>Mock Tests</button>"+
+    '<button class="quick" data-act="nav" data-v="practice"><span class="quick-ic q2">'+ic("book")+"</span>Chapter Practice</button>"+
+    '<button class="quick" data-act="scroll-books"><span class="quick-ic q3">'+ic("layers")+"</span>Books</button>"+
+    '<button class="quick" data-act="nav" data-v="history"><span class="quick-ic q4">'+ic("chart")+"</span>Analytics</button></div>";
+  h+='<div class="sec-head"><h2>Your Preparation</h2></div><div class="prep-grid">'+
+    '<div class="prep-card"><b class="prep-green" data-count="'+acc+'" data-suffix="%">0%</b><span>Accuracy</span></div>'+
+    '<div class="prep-card"><b class="prep-red" data-count="'+mine.attempts.length+'">0</b><span>Tests Given</span></div>'+
+    '<button class="prep-card" data-act="start-wrong" '+(wrong?"":"disabled")+'><b class="prep-blue" data-count="'+wrong+'">0</b><span>Mistakes Pending</span></button>'+
+    '<div class="prep-card"><b class="prep-green2">'+streakDays()+' <small>Days</small></b><span>Streak</span></div></div>';
+  h+=weekStrip();
+  h+='<div class="sec-head"><h2>Recommended Tests</h2><div class="sp"></div>'+
+     '<button class="btn btn-ghost sm" data-act="nav" data-v="exams">See All</button></div>';
+  h+=rec.length?'<div class="list">'+rec.slice(0,3).map(r=>
+      '<div class="list-item rec-item"><span class="exam-ic sm '+catMeta((sectionById(r.sec.parent_id)||{}).name).cls+'">'+ic(catMeta((sectionById(r.sec.parent_id)||{}).name).icon)+"</span>"+
+      '<span class="attempt-main"><b>'+esc(r.sec.name)+'</b><span>'+esc(r.t.name)+" • "+r.qs+" questions"+
+      (r.pct!=null?" • your score "+r.pct+"%":"")+'</span></span>'+
+      '<button class="btn btn-primary sm" data-act="start-setup" data-id="'+r.sec.id+'" data-topic="'+r.t.id+'">Start Test</button></div>').join("")+"</div>"
+    :'<div class="empty">'+emptyArt("target")+'<b>No tests ready yet</b><span>Questions add होते ही यहाँ आपके लिए test दिखेंगे। तब तक exam categories और Books देखिए।</span></div>';
   h+='<div class="chips-row" id="jobsAnchor">'+
     categories().map(c=>'<button class="exam-chip '+catMeta(c.name).cls+'" data-act="open-category" data-id="'+c.id+'">'+ic(catMeta(c.name).icon)+esc(c.name)+"</button>").join("")+
     '<button class="exam-chip ex-book" data-act="scroll-books">'+ic("book")+"Books</button></div>";
-  h+=weekStrip();
   h+='<div class="sec-head"><h2>Exam Categories</h2><div class="sp"></div>'+
      '<button class="btn btn-ghost sm" data-act="nav" data-v="exams">View All</button></div>';
   h+='<div class="category-grid">'+categories().map((c,i)=>categoryCard(c,i)).join("")+"</div>";
@@ -573,6 +626,7 @@ function homeHTML(){
   }
   return h;
 }
+
 function attemptItem(a){
   const d=new Date(a.created_at||a.date);
   const pct=a.score_pct||0;
@@ -730,19 +784,31 @@ function wrongQuestions(){
   return content.questions.filter(q=>seen.has(q.id));
 }
 function settingsHTML(){
-  return '<div class="page-head"><span class="page-ic">'+ic("settings")+"</span><div><h2>Settings</h2><p>Account, revision and app options.</p></div></div>"+
-  '<div class="qcard" style="margin-top:16px"><h3>Account</h3>'+
-  '<p class="muted small" style="margin:6px 0 0">'+(me.name?esc(me.name)+"<br>":"")+esc(me.email)+(isAdmin()?" • Admin":"")+"<br>"+
-  (CLOUD?"Cloud Mode — data syncs across devices.":"Local Mode — data is stored on this device. Cloud setup will enable sync.")+"</p>"+
-  '<button class="btn btn-ghost block" data-act="logout" style="margin-top:16px">Sign Out</button></div>'+
-  '<div class="qcard" style="margin-top:14px"><h3>Appearance</h3>'+
-  '<p class="muted small" style="margin:6px 0 0">रात में पढ़ने के लिए Dark mode — आँखों पर हल्का।</p>'+
-  '<div class="theme-toggle" role="group" aria-label="Theme">'+
-  '<button data-act="theme" data-t="light" class="'+(currentTheme()==="light"?"on":"")+'">'+ic("sun")+' Light</button>'+
-  '<button data-act="theme" data-t="dark" class="'+(currentTheme()==="dark"?"on":"")+'">'+ic("moon")+' Dark</button></div></div>'+
-  '<div class="qcard" style="margin-top:14px"><h3>Revision</h3>'+
-  '<p class="muted small" style="margin:6px 0 0">Questions you got wrong in past tests: <b>'+wrongQuestions().length+"</b></p>"+
-  '<button class="btn btn-accent block" data-act="start-wrong" style="margin-top:14px" '+(wrongQuestions().length?"":"disabled")+'>'+ic("play")+' Revise Wrong Questions</button></div>'+
+  const wrong=wrongQuestions().length;
+  const acc=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/mine.attempts.length):0;
+  const dark=currentTheme()==="dark";
+  const row=(icon,label,act,extra,cls)=>'<button class="menu-row '+(cls||"")+'" data-act="'+act+'" '+(extra||"")+'>'+
+    '<span class="menu-ic">'+ic(icon)+'</span><span class="menu-label">'+label+'</span>'+ic("chevR")+"</button>";
+  return '<div class="profile-head"><div class="profile-id"><div class="avatar avatar-lg">'+esc(prettyName().charAt(0).toUpperCase())+"</div>"+
+  '<div class="profile-main"><h2>'+esc(prettyName())+"</h2><p>"+levelLabel()+(isAdmin()?" • Admin":"")+"</p>"+
+  '<p class="profile-email">'+esc(me.email)+"</p></div></div>"+
+  '<div class="profile-stats"><div><span>Tests</span><b>'+mine.attempts.length+"</b></div>"+
+  '<div><span>Accuracy</span><b>'+acc+'%</b></div>'+
+  '<div><span>Mistakes</span><b>'+wrong+"</b></div></div></div>"+
+  '<div class="menu-card">'+
+  row("list","My Attempts","nav",'data-v="history"')+
+  row("bookmark","Bookmarks","nav",'data-v="bookmarks"')+
+  row("note","Mistake Notebook"+(wrong?' <span class="menu-badge">'+wrong+"</span>":""),"start-wrong",wrong?"":"disabled")+
+  '<div class="menu-row menu-static"><span class="menu-ic">'+ic("moon")+'</span><span class="menu-label">Dark Mode</span>'+
+  '<button class="switch '+(dark?"on":"")+'" data-act="theme-toggle" role="switch" aria-checked="'+dark+'" aria-label="Dark mode"><i></i></button></div>'+
+  (deferredInstall?row("download","Install App","install"):"")+
+  row("help","Help & Support","help")+
+  row("info","About App","about")+
+  row("logout","Logout","logout","","menu-danger")+
+  "</div>"+
+  '<div class="qcard" style="margin-top:14px"><h3>Account</h3>'+
+  '<p class="muted small" style="margin:6px 0 0">'+
+  (CLOUD?"Cloud Mode — data syncs across devices.":"Local Mode — data is stored on this device. Cloud setup will enable sync.")+"</p></div>"+
   (isAdmin()?'<div class="qcard" style="margin-top:14px"><h3>Content Backup</h3>'+
   '<p class="muted small" style="margin:6px 0 0">Export or import all content (publications, sections, topics, questions) as JSON.</p>'+
   '<div class="row" style="margin-top:14px"><button class="btn btn-ghost" style="flex:1" data-act="export">'+ic("download")+' Export</button>'+
@@ -754,6 +820,7 @@ function settingsHTML(){
     :'<p class="small" style="margin-top:10px">In Chrome, tap <b>⋮ menu → Install app</b> (or Add to Home screen).</p>')+"</div>"+
   '<p class="muted small" style="text-align:center;margin-top:22px">'+esc(CFG.APP_NAME||"")+" • v"+esc(CFG.VERSION||"1.0.0")+"</p>";
 }
+
 function reviewHTML(review){
   return '<div class="list" style="margin-top:16px">'+review.map((r,i)=>{
     const st=r.picked<0?["Skipped","gold"]:r.picked===r.answer?["Correct","green"]:["Wrong","red"];
@@ -767,28 +834,43 @@ function reviewHTML(review){
 function resultHTML(a){
   if(!a)return homeHTML();
   const pct=a.score_pct||0;
-  const verdict=pct>=80?"Excellent!":pct>=60?"Very Good":pct>=40?"Good, keep going":"Keep practicing";
-  return '<div class="result-hero"><span class="hero-kicker light">'+ic("trophy")+" Test Completed</span>"+
-    "<h2>"+verdict+"</h2>"+
-    '<p>'+esc(a.section_name)+" • "+esc(a.topic_name)+"</p>"+
-    '<div class="score-ring" style="--p:'+pct+'"><div class="in"><div><b data-count="'+pct+'" data-suffix="%">0%</b><span>'+a.correct+"/"+a.total+" correct</span></div></div></div>"+
+  const verdict=pct>=80?"Excellent!":pct>=60?"Very Good!":pct>=40?"Good, keep going":"Keep Practicing";
+  const sub=pct>=80?"You have successfully completed the test.":pct>=40?"गलतियों की copy से revision करो, score और बढ़ेगा।":"हर test सीख देता है — गलत सवाल फिर से practice करो।";
+  // subject-wise bars from real review data (topic tag when present)
+  const groups={};
+  for(const r of (a.review||[])){
+    const k=r.topic_tag||a.topic_name||"Overall";
+    groups[k]=groups[k]||{n:0,c:0};groups[k].n++;if(r.picked===r.answer)groups[k].c++;
+  }
+  const bars=Object.entries(groups).map(([k,v])=>({k,p:Math.round(v.c/v.n*100)}));
+  return '<div class="result-hero"><div class="result-check">'+ic("check")+"</div>"+
+    "<h2>"+verdict+"</h2><p>"+sub+"</p>"+
+    '<p class="result-exam">'+esc(a.section_name)+" • "+esc(a.topic_name)+"</p>"+
+    '<div class="result-tiles">'+
+    '<div><span>Score</span><b>'+(a.marks!=null?a.marks:a.correct)+"/"+(a.max_marks||a.total)+"</b></div>"+
+    '<div><span>Accuracy</span><b>'+(a.accuracy!=null?a.accuracy:pct)+"%</b></div>"+
+    '<div><span>Mistakes</span><b>'+a.wrong+"</b></div></div>"+
+    '<button class="btn btn-primary block btn-lg" data-act="scroll-analysis">View Detailed Analysis</button>'+
     '<div class="result-stats">'+
     '<div><span class="rs-ic rs-good">'+ic("check")+'</span><b data-count="'+a.correct+'">0</b><span>Correct</span></div>'+
     '<div><span class="rs-ic rs-bad">'+ic("x")+'</span><b data-count="'+a.wrong+'">0</b><span>Wrong</span></div>'+
     '<div><span class="rs-ic rs-mid">'+ic("flag")+'</span><b data-count="'+a.skipped+'">0</b><span>Skipped</span></div>'+
     '<div><span class="rs-ic rs-time">'+ic("clock")+'</span><b>'+fmtTime(a.time_sec||0)+"</b><span>Time Taken</span></div></div>"+
     '<div class="result-chips">'+
-    (a.marks!=null?'<span class="chip">'+ic("award")+" Marks "+a.marks+"/"+(a.max_marks||a.total)+"</span>":"")+
-    (a.accuracy!=null?'<span class="chip">'+ic("target")+" Accuracy "+a.accuracy+"%</span>":"")+
-    (a.total?'<span class="chip">'+ic("zap")+" Avg "+Math.round((a.time_sec||0)/a.total)+"s/question</span>":"")+"</div>"+
-    '<div class="row" style="margin-top:20px"><button class="btn btn-ghost" style="flex:1" data-act="nav" data-v="home">Home</button>'+
-    '<button class="btn btn-accent" style="flex:1" data-act="nav" data-v="history">History</button></div></div>'+
+    (a.total?'<span class="chip">'+ic("zap")+" Avg "+Math.round((a.time_sec||0)/a.total)+"s/question</span>":"")+
+    '<span class="chip">'+ic("target")+" "+pct+"% score</span></div></div>"+
+    '<div class="qcard perf-card" id="analysisAnchor" style="margin-top:16px"><h3>'+ic("chart")+' Subject-wise Performance</h3>'+
+    (bars.length?bars.map((b,i)=>'<div style="margin-top:13px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(b.k)+'</b></span><b>'+b.p+'%</b></div>'+
+      '<div class="progress"><i class="bar-c'+(i%5)+'" style="--w:'+b.p+'%"></i></div></div>').join("")
+      :'<p class="muted small" style="margin-top:8px">No review data for this attempt.</p>')+"</div>"+
+    '<button class="btn btn-ghost block btn-lg" style="margin-top:16px" data-act="nav" data-v="exams">Try Another Test</button>'+
     ((a.review||[]).some(r=>r.picked>=0&&r.picked!==r.answer)
       ?"<div class='sec-head'><h2>Galtiyon ki Copy</h2><div class='sp'></div>"+
        "<button class='btn btn-accent sm' data-act='start-wrong'>"+ic("play")+" Revise Mistakes</button></div>"+
        reviewHTML((a.review||[]).filter(r=>r.picked>=0&&r.picked!==r.answer)):"")+
     "<div class='sec-head'><h2>Full Review</h2></div>"+reviewHTML(a.review||[]);
 }
+
 function attemptHTML(id){
   const a=mine.attempts.find(x=>x.id===id);
   if(!a)return historyHTML();
@@ -859,12 +941,14 @@ function renderTest(){
   test.visited=test.visited||{};test.visited[test.cur]=true;
   const q=test.questions[test.cur],n=test.questions.length;
   const answered=Object.keys(test.answers).length;
-  $("#app").innerHTML='<div class="testbar"><div class="testbar-in"><span class="testbar-ic">'+ic("target")+'</span><div class="testbar-main"><div class="testbar-title">'+esc(test.sectionName)+'</div>'+
+  $("#app").innerHTML='<div class="testbar"><div class="testbar-in">'+
+    '<div class="testbar-main"><div class="testbar-title">'+esc(test.sectionName)+" — Mock Test</div>"+
     '<div class="testbar-sub">'+esc(test.topicName)+" • "+answered+"/"+n+" answered • "+(test.mode==="practice"?"Practice":"Exam")+" Mode</div></div>"+
-    '<div class="timer" id="timer">--:--</div></div>'+
+    '<div class="timer" id="timer">--:--</div>'+
+    '<button class="flag-btn'+(test.marked[test.cur]?" on":"")+'" data-act="mark" title="Mark for review">'+ic("flag")+"<span>Flag</span></button></div>"+
     '<div class="test-progress"><i style="width:'+Math.round(answered/n*100)+'%"></i></div></div>'+
     '<div class="wrap testwrap">'+
-    '<div class="qcard"><div class="row"><span class="chip">Question '+(test.cur+1)+" / "+n+"</span></div>"+
+    '<div class="qcard"><div class="row"><span class="chip chip-q">Q. '+(test.cur+1)+" / "+n+"</span></div>"+
     '<div class="qtext" style="margin-top:14px">'+esc(q.question)+"</div>"+
     q.options.map((o,oi)=>{
       let cls=test.answers[test.cur]===oi?" sel":"";
@@ -873,11 +957,13 @@ function renderTest(){
     (test.mode==="practice"&&!test.checked[test.cur]
       ?'<button class="btn btn-accent block" style="margin-top:14px" data-act="check" '+(test.answers[test.cur]==null?"disabled":"")+'>Check Answer</button>':"")+
     (test.checked[test.cur]&&q.explanation?'<div class="exp"><b>Explanation:</b> '+esc(q.explanation)+"</div>":"")+
-    '<div class="row" style="margin-top:16px;gap:12px"><button class="btn btn-ghost" style="flex:1;padding:14px" data-act="mark">'+ic("flag")+(test.marked[test.cur]?" Marked":" Mark for Review")+"</button>"+
-    '<button class="btn btn-ghost" style="flex:1;padding:14px" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>'+ic("x")+' Clear Response</button></div></div>'+
+    '<div class="mark-row"><button class="mark-check'+(test.marked[test.cur]?" on":"")+'" data-act="mark" aria-pressed="'+!!test.marked[test.cur]+'"><span class="box">'+(test.marked[test.cur]?ic("check"):"")+"</span> Mark for Review</button>"+
+    '<button class="btn btn-ghost sm" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>Clear Response</button></div></div>'+
     '<div class="test-actions"><button class="btn btn-ghost" data-act="prev" '+(test.cur===0?"disabled":"")+'>'+ic("chevL")+' Previous</button>'+
-    (test.cur<n-1?'<button class="btn btn-accent" data-act="submit">Submit</button><button class="btn btn-primary" data-act="next">Next '+ic("chevR")+"</button>"
-                 :'<button class="btn btn-accent" data-act="submit">'+ic("check")+' Submit Test</button>')+"</div>"+
+    '<button class="btn btn-clear" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>Clear</button>'+
+    (test.cur<n-1?'<button class="btn btn-primary" data-act="next">Next '+ic("chevR")+"</button>"
+                 :'<button class="btn btn-accent" data-act="submit">'+ic("check")+' Submit</button>')+"</div>"+
+    (test.cur<n-1?'<button class="btn btn-accent block" style="margin-top:12px" data-act="submit">'+ic("check")+' Submit Test</button>':"")+
     '<div class="sec-head"><h2>Question Palette</h2></div><div class="palette">'+
     test.questions.map((_,i)=>{
       const st=test.answers[i]!=null?(test.marked[i]?"ansmark":"ans"):test.marked[i]?"mark":test.visited[i]?"notans":"notvisited";
@@ -1004,6 +1090,10 @@ document.addEventListener("click",async e=>{
     if(act==="modal-bg"&&e.target===el)closeModal();
     else if(act==="close-modal")closeModal();
     else if(act==="theme"){setTheme(el.dataset.t);render();toast(el.dataset.t==="dark"?"Dark mode on":"Light mode on");}
+    else if(act==="theme-toggle"){const t=currentTheme()==="dark"?"light":"dark";setTheme(t);render();toast(t==="dark"?"Dark mode on":"Light mode on");}
+    else if(act==="scroll-analysis"){const t=document.getElementById("analysisAnchor");if(t)t.scrollIntoView({behavior:"smooth",block:"start"});}
+    else if(act==="help"){modal("<h3>Help & Support</h3><p class='muted'>Test शुरू करने के लिए Exams से category चुनिए, फिर exam और subject। Book-wise practice के लिए Books section देखिए। गलत सवाल Galtiyon ki Copy में मिलेंगे।</p><p class='muted' style='margin-top:10px'>"+(CLOUD?"आपका data cloud में sync होता है।":"अभी Local Mode है — data इसी device पर रहता है, इसलिए browser data clear करने से पहले सोचिए।")+"</p><button class='btn btn-accent block' data-act='close-modal' style='margin-top:20px'>OK</button>");}
+    else if(act==="about"){modal("<div style='text-align:center'><img src='icon.svg' alt='' style='width:76px;height:76px;border-radius:19px'><h3 style='margin-top:12px'>"+esc(CFG.APP_NAME||"Mock View")+"</h3><p class='muted small'>"+esc(CFG.TAGLINE||"")+"<br>Version "+esc(CFG.VERSION||"")+"</p><p class='muted' style='margin-top:12px'>सफलता का सही लक्ष्य, सही practice के साथ।</p></div><button class='btn btn-accent block' data-act='close-modal' style='margin-top:20px'>Close</button>");}
     else if(act==="nav"){view={name:el.dataset.v};render();}
     else if(act==="logout"){if(await confirmBox("Sign out?","You will need to sign in again to use the app.","Sign Out"))signOut();}
     else if(act==="install"&&deferredInstall){deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;render();}
@@ -1207,6 +1297,10 @@ if(typeof window!=="undefined"){window.addEventListener("offline",()=>toast("You
 if(typeof window!=="undefined")window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;if(me)render();});
 async function init(){
   document.title=CFG.APP_NAME||"Mock View";
+  const splash=document.getElementById("splash");
+  if(splash){const hide=()=>{splash.classList.add("hide");setTimeout(()=>splash.remove(),320);};
+    splash.addEventListener("click",hide);
+    setTimeout(hide,matchMedia("(prefers-reduced-motion: reduce)").matches?60:850);}
   $("#app").innerHTML='<div class="skeleton-wrap"><div class="sk sk-hero"></div><div class="sk sk-line w60"></div><div class="sk sk-card"></div><div class="sk sk-card"></div><div class="sk sk-card"></div></div>';
   if("serviceWorker" in navigator)
     navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});
