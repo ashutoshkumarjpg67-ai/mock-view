@@ -343,7 +343,7 @@ function t(k){const e=UI_STRINGS[k];if(!e)return k;const l=currentLang();return 
 /* Inline 3-mode string: L(hindi, english, bilingual). Bilingual rule:
    Hindi headings/body, English nav/buttons/labels. */
 function L(hi,en,bi){const l=currentLang();return l==="hi"?hi:l==="en"?en:(bi!=null?bi:hi);}
-function subjectLabel(n){if(currentLang()!=="hi")return n;return {Maths:"गणित",Reasoning:"तर्कशक्ति",English:"अंग्रेज़ी","General Studies":"सामान्य अध्ययन",Hindi:"हिन्दी","GK / GS":"सामान्य ज्ञान"}[n]||n;}
+function subjectLabel(n){if(currentLang()!=="hi")return n;return {Maths:"गणित",Reasoning:"तर्कशक्ति",English:"अंग्रेज़ी","General Studies":"सामान्य अध्ययन",Hindi:"हिन्दी",History:"इतिहास","GK / GS":"सामान्य ज्ञान"}[n]||n;}
 function difficultyLabel(d){return {easy:L("आसान","Easy","Easy"),medium:L("मध्यम","Medium","Medium"),hard:L("कठिन","Hard","Hard")}[d]||d;}
 
 const CATEGORIES=[
@@ -407,7 +407,7 @@ function dedupeSections(){
   }
   return changed;
 }
-const FOUNDATION_SUBJECTS=["Maths","Reasoning","English","General Studies","Hindi"];
+const FOUNDATION_SUBJECTS=["Maths","Reasoning","English","General Studies","History","Hindi"];
 const foundationSection=()=>content.sections.find(x=>x.kind==="foundation")||null;
 function ensureFoundation(){
   let changed=false;
@@ -422,6 +422,20 @@ function ensureFoundation(){
     }
   }
   return changed;
+}
+function ensureHistorySeed(){
+  const seed=(typeof window!=="undefined"&&window.HISTORY_SEED)||null;
+  if(!seed||(content.history_seed_version||0)>=seed.version)return false;
+  const f=foundationSection();if(!f)return false;
+  if(!content.topics.some(x=>x.id==="foundation-history"))
+    content.topics.push({id:"foundation-history",section_id:f.id,name:"History"});
+  const qids=new Set(seed.questions.map(q=>q.id));
+  content.questions=content.questions.filter(q=>!qids.has(q.id)).concat(seed.questions);
+  if(!Array.isArray(content.tests))content.tests=[];
+  const tids=new Set(seed.tests.map(t=>t.id));
+  content.tests=content.tests.filter(t=>!tids.has(t.id)).concat(seed.tests);
+  content.history_seed_version=seed.version;
+  return true;
 }
 function ensureCategories(){
   let changed=dedupeSections();
@@ -465,6 +479,7 @@ function ensureCategories(){
     }
   }
   if(dedupeSections())changed=true;
+  if(ensureHistorySeed())changed=true;
   return changed;
 }
 function seedContent(){
@@ -722,7 +737,7 @@ const PATHS={
 };
 const ic=(n,cls)=>'<svg class="ic '+(cls||"")+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(PATHS[n]||PATHS.book)+"</svg>";
 const EXAM_META={SSC:{icon:"landmark",cls:"ex-ssc"},Railway:{icon:"train",cls:"ex-rail"},"Bihar Police":{icon:"shield",cls:"ex-police"}};
-const SUBJECT_META={Maths:{icon:"calc",cls:"sb-maths"},Reasoning:{icon:"puzzle",cls:"sb-reason"},English:{icon:"lang",cls:"sb-eng"},"GK / GS":{icon:"globe",cls:"sb-gk"}};
+const SUBJECT_META={History:{icon:"landmark",cls:"sb-gk"},Maths:{icon:"calc",cls:"sb-maths"},Reasoning:{icon:"puzzle",cls:"sb-reason"},English:{icon:"lang",cls:"sb-eng"},"GK / GS":{icon:"globe",cls:"sb-gk"}};
 const iconFor=name=>(EXAM_META[name]?ic(EXAM_META[name].icon):ic("book"));
 const examCls=name=>(EXAM_META[name]||{}).cls||"ex-book";
 
