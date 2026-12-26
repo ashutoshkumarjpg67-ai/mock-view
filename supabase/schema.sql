@@ -16,7 +16,8 @@ create table if not exists public.publications (
 );
 create table if not exists public.sections (
   id uuid primary key default gen_random_uuid(),
-  kind text not null check (kind in ('job','book')),
+  kind text not null check (kind in ('category','job','book')),
+  parent_id uuid references public.sections(id) on delete set null,
   name text not null,
   publication_id uuid references public.publications(id) on delete restrict,
   created_at timestamptz not null default now()
