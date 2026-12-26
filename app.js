@@ -165,9 +165,9 @@ async function sbRefresh(){
   }catch(_){localStorage.removeItem("sb-session");return false;}
 }
 const cloud={
-  async signUp(email,password){
+  async signUp(email,password,name){
     const d=await sb("/auth/v1/signup?redirect_to="+encodeURIComponent(location.origin+location.pathname),
-      {method:"POST",body:JSON.stringify({email,password})});
+      {method:"POST",body:JSON.stringify({email,password,data:{name:name||"",full_name:name||""}})});
     if(d&&d.access_token){localStorage.setItem("sb-session",JSON.stringify(d));return {user:d.user};}
     return {needsConfirm:true};
   },
@@ -215,12 +215,12 @@ async function hashPw(password,saltHex){
 }
 const local={
   async users(){return (await idb.get("users"))||{};},
-  async signUp(email,password){
+  async signUp(email,password,name){
     const users=await local.users();
     if(users[email])throw new Error("Account already exists. Please sign in.");
-    users[email]=await hashPw(password);
+    users[email]={...(await hashPw(password)),name:(name||"").trim()};
     await idb.set("users",users);
-    return local.startSession(email);
+    return local.startSession(email,users[email].name);
   },
   async signIn(email,password){
     const users=await local.users();
@@ -228,11 +228,12 @@ const local={
     if(!u)throw new Error("No account with this email. Please create an account first.");
     const h=await hashPw(password,u.salt);
     if(h.hash!==u.hash)throw new Error("Wrong password. Please try again.");
-    return local.startSession(email);
+    return local.startSession(email,u.name||"");
   },
-  startSession(email){
-    localStorage.setItem("local-session",JSON.stringify({email,exp:Date.now()+30*864e5}));
-    return {user:{email,id:email}};
+  startSession(email,name){
+    const clean=(name||"").trim();
+    localStorage.setItem("local-session",JSON.stringify({email,name:clean,exp:Date.now()+30*864e5}));
+    return {user:{email,id:email,name:clean}};
   },
   async loadAll(){
     content=(await idb.get("content"))||null;
@@ -258,7 +259,7 @@ async function saveMine(){
 function toast(msg){
   const t=document.createElement("div");t.className="toast";t.textContent=msg;
   $("#toastRoot").innerHTML="";$("#toastRoot").appendChild(t);
-  setTimeout(()=>t.remove(),3200);
+  setTimeout(()=>{t.classList.add("toast-out");setTimeout(()=>t.remove(),280);},2600);
 }
 function modal(html){$("#modalRoot").innerHTML='<div class="modal-bg" data-act="modal-bg"><div class="modal">'+html+"</div></div>";}
 function closeModal(){$("#modalRoot").innerHTML="";}
@@ -314,7 +315,10 @@ const EXAM_META={SSC:{icon:"landmark",cls:"ex-ssc"},Railway:{icon:"train",cls:"e
 const SUBJECT_META={Maths:{icon:"calc",cls:"sb-maths"},Reasoning:{icon:"puzzle",cls:"sb-reason"},English:{icon:"lang",cls:"sb-eng"},"GK / GS":{icon:"globe",cls:"sb-gk"}};
 const iconFor=name=>(EXAM_META[name]?ic(EXAM_META[name].icon):ic("book"));
 const examCls=name=>(EXAM_META[name]||{}).cls||"ex-book";
-const prettyName=()=>{if(me&&me.email.toLowerCase()===ADMIN_EMAIL)return "Ashutosh";
+const prettyName=()=>{
+  const saved=me&&typeof me.name==="string"?me.name.trim():"";
+  if(saved)return saved.length>24?saved.slice(0,24)+"…":saved;
+  if(me&&me.email.toLowerCase()===ADMIN_EMAIL)return "Ashutosh";
   const p=(me.email||"").split("@")[0].replace(/[0-9]+$/,"").replace(/(jpg|jpeg|png)$/i,"").replace(/[._-]+/g," ").trim();
   const name=p?p.split(" ").map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" "):"विद्यार्थी";
   return name.length>16?name.slice(0,16)+"…":name;};
@@ -343,6 +347,7 @@ function weekStrip(){
 
 /* ---------------- auth screen ---------------- */
 let authMode="in";
+const authDraft={name:"",email:""};
 function renderAuth(msg,ok){
   document.title=CFG.APP_NAME||"Mock Test";
   $("#app").innerHTML=
@@ -355,7 +360,8 @@ function renderAuth(msg,ok){
   '<div>'+ic("chart")+'<div><b>Result Analysis</b><span>Accuracy, mistakes notebook, history</span></div></div></div></div>'+
   '<div class="auth-main"><div class="auth-card"><h2>'+(authMode==="in"?"Welcome back":authMode==="up"?"Create your account":"Reset password")+"</h2>"+
   '<p class="muted small" style="margin:4px 0 0">'+(authMode==="in"?"Sign in to continue your preparation.":authMode==="up"?"One account for your tests, history and bookmarks.":"Enter your email and we will send a reset link.")+"</p>"+
-  '<label>Email</label><div class="field">'+ic("eye")+'<input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com"></div>'+
+  (authMode==="up"?'<label>Full Name</label><div class="field">'+ic("user")+'<input id="auName" type="text" autocomplete="name" placeholder="Your full name" value="'+esc(authDraft.name)+'"></div>':"")+
+  '<label>Email</label><div class="field">'+ic("eye")+'<input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com" value="'+esc(authDraft.email)+'"></div>'+
   (authMode==="reset"?"":'<label>Password</label><div class="field">'+ic("shield")+'<input id="auPass" type="password" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••"></div>')+
   (msg?'<div class="'+(ok?"okmsg":"err")+'">'+esc(msg)+"</div>":"")+
   '<button class="btn btn-primary block" id="auGo" style="margin-top:22px">'+(authMode==="in"?"Sign In":authMode==="up"?"Create Account":"Send Reset Link")+"</button>"+
@@ -363,9 +369,19 @@ function renderAuth(msg,ok){
   (CFG.ALLOW_SIGNUP!==false?'<div class="switch">'+(authMode==="in"?'New here? <button id="auSwitch">Create account</button>':'Already have an account? <button id="auSwitch">Sign in</button>')+"</div>":"")+
   '<div class="note">'+(CLOUD?"Your data is stored securely in the cloud and synced across devices.":"Local Mode: your account and data are stored on this device until cloud setup is complete.")+"</div>"+
   "</div></div></div>";
+  const rememberDraft=()=>{
+    const emailEl=$("#auEmail"),nameEl=$("#auName");
+    if(emailEl)authDraft.email=emailEl.value;
+    if(nameEl)authDraft.name=nameEl.value;
+  };
+  $("#app").querySelectorAll("#auEmail,#auName").forEach(i=>i.addEventListener("input",rememberDraft));
   const go=async()=>{
-    const email=$("#auEmail").value.trim().toLowerCase();
+    rememberDraft();
+    const name=authDraft.name.trim().replace(/\s+/g," ");
+    const email=authDraft.email.trim().toLowerCase();
+    authDraft.email=email;
     const pass=authMode==="reset"?"":$("#auPass").value;
+    if(authMode==="up"&&name.length<2)return renderAuth("Please enter your full name.");
     if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return renderAuth("Please enter a valid email address.");
     if(authMode!=="reset"&&pass.length<6)return renderAuth("Password must be at least 6 characters.");
     const btn=$("#auGo");btn.disabled=true;btn.innerHTML='<span class="spinner"></span> Please wait…';
@@ -378,17 +394,18 @@ function renderAuth(msg,ok){
       }
       const r=authMode==="in"
         ?(CLOUD?await cloud.signIn(email,pass):await local.signIn(email,pass))
-        :(CLOUD?await cloud.signUp(email,pass):await local.signUp(email,pass));
+        :(CLOUD?await cloud.signUp(email,pass,name):await local.signUp(email,pass,name));
       if(r.needsConfirm){authMode="in";return renderAuth("Account created. Please confirm your email, then sign in.",true);}
-      me={email,id:r.user.id||email};
+      const meta=(r.user&&r.user.user_metadata)||{};
+      me={email,id:r.user.id||email,name:(r.user&&r.user.name)||meta.name||meta.full_name||(authMode==="up"?name:"")};
       await loadData();view={name:"home"};render();
-      toast("Welcome, "+email.split("@")[0]+"!");
+      toast("Welcome, "+prettyName()+"!");
     }catch(e){renderAuth(e.message||"Something went wrong. Please try again.");}
   };
   $("#auGo").onclick=go;
   $("#app").querySelectorAll("input").forEach(i=>i.addEventListener("keydown",e=>{if(e.key==="Enter")go();}));
-  const sw=$("#auSwitch");if(sw)sw.onclick=()=>{authMode=authMode==="in"?"up":"in";renderAuth();};
-  const fg=$("#auForgot");if(fg)fg.onclick=()=>{authMode="reset";renderAuth();};
+  const sw=$("#auSwitch");if(sw)sw.onclick=()=>{rememberDraft();authMode=authMode==="in"?"up":"in";renderAuth();};
+  const fg=$("#auForgot");if(fg)fg.onclick=()=>{rememberDraft();authMode="reset";renderAuth();};
 }
 async function loadData(){if(CLOUD)await cloud.loadAll();else await local.loadAll();}
 async function signOut(){
@@ -684,7 +701,7 @@ function wrongQuestions(){
 function settingsHTML(){
   return '<div class="page-head"><span class="page-ic">'+ic("settings")+"</span><div><h2>Settings</h2><p>Account, revision and app options.</p></div></div>"+
   '<div class="qcard" style="margin-top:16px"><h3>Account</h3>'+
-  '<p class="muted small" style="margin:6px 0 0">'+esc(me.email)+(isAdmin()?" • Admin":"")+"<br>"+
+  '<p class="muted small" style="margin:6px 0 0">'+(me.name?esc(me.name)+"<br>":"")+esc(me.email)+(isAdmin()?" • Admin":"")+"<br>"+
   (CLOUD?"Cloud Mode — data syncs across devices.":"Local Mode — data is stored on this device. Cloud setup will enable sync.")+"</p>"+
   '<button class="btn btn-ghost block" data-act="logout" style="margin-top:16px">Sign Out</button></div>'+
   '<div class="qcard" style="margin-top:14px"><h3>Revision</h3>'+
@@ -1170,16 +1187,22 @@ async function init(){
       if(sess){
         try{
           const u=await sb("/auth/v1/user");
-          me={email:u.email,id:u.id};
+          const meta=u.user_metadata||{};
+          me={email:u.email,id:u.id,name:meta.name||meta.full_name||""};
         }catch(_){
           if(await sbRefresh()){
-            const u=await sb("/auth/v1/user");me={email:u.email,id:u.id};
+            const u=await sb("/auth/v1/user");const meta=u.user_metadata||{};
+            me={email:u.email,id:u.id,name:meta.name||meta.full_name||""};
           }
         }
       }
     }else{
       const sess=JSON.parse(localStorage.getItem("local-session")||"null");
-      if(sess&&sess.exp>Date.now())me={email:sess.email,id:sess.email};
+      if(sess&&sess.exp>Date.now()){
+        let savedName=sess.name||"";
+        if(!savedName){const users=(await idb.get("users"))||{};savedName=(users[sess.email]&&users[sess.email].name)||"";}
+        me={email:sess.email,id:sess.email,name:savedName};
+      }
     }
     if(me){await loadData();
       if(localStorage.getItem("sb-recovery")){
