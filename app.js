@@ -107,15 +107,61 @@ const slugify=n=>n.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")
 /* Add missing categories/sub-exams (structure only, no invented content)
    and attach legacy SSC/Railway/Bihar Police sections to their category.
    Idempotent; existing subjects/questions/attempts are untouched. */
-function ensureCategories(){
+/* Merge duplicate sections (same kind + parent + name, or a legacy
+   parent-less job that also exists under its category — e.g. Bihar Police
+   seeded once and created again as exam-police-bihar-police). Topics and
+   questions are moved, never dropped; attempts key on names, so history
+   is untouched. Returns true if anything changed. */
+function dedupeSections(){
   let changed=false;
+  const norm=n=>String(n||"").trim().toLowerCase();
+  const score=sec=>topicsOf(sec.id).length*100+sectionQCount(sec.id);
+  const groups=new Map();
+  for(const sec of content.sections){
+    const key=sec.kind+"|"+(sec.parent_id||"")+"|"+norm(sec.name);
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(sec);
+  }
+  // legacy parent-less job vs same-named job under a category
+  for(const sec of content.sections){
+    if(sec.kind!=="job"||sec.parent_id)continue;
+    const twin=content.sections.find(x=>x.kind==="job"&&x.parent_id&&norm(x.name)===norm(sec.name));
+    if(twin){
+      const key="job|"+twin.parent_id+"|"+norm(sec.name);
+      if(!groups.get(key).includes(sec))groups.get(key).push(sec);
+      groups.delete("job||"+norm(sec.name));
+    }
+  }
+  for(const group of groups.values()){
+    if(group.length<2)continue;
+    group.sort((a,b)=>score(b)-score(a));
+    const keep=group[0];
+    if(!keep.parent_id){const twin=group.find(x=>x.parent_id);if(twin)keep.parent_id=twin.parent_id;}
+    for(const dup of group.slice(1)){
+      for(const t of topicsOf(dup.id)){
+        const same=content.topics.find(x=>x.section_id===keep.id&&norm(x.name)===norm(t.name));
+        if(same){
+          for(const q of questionsOf(t.id))q.topic_id=same.id;
+          content.topics=content.topics.filter(x=>x.id!==t.id);
+        }else t.section_id=keep.id;
+      }
+      content.sections=content.sections.filter(x=>x.id!==dup.id);
+      changed=true;
+    }
+  }
+  return changed;
+}
+function ensureCategories(){
+  let changed=dedupeSections();
   for(const cat of CATEGORIES){
     let c=content.sections.find(x=>x.kind==="category"&&x.name===cat.name);
     if(!c){c={id:"cat-"+cat.slug,kind:"category",name:cat.name,publication_id:null,parent_id:null};
       content.sections.push(c);changed=true;}
     for(const ex of cat.exams){
       const exists=content.sections.some(x=>x.kind==="job"&&x.parent_id===c.id&&x.name===ex);
-      if(!exists){content.sections.push({id:"exam-"+cat.slug+"-"+slugify(ex),kind:"job",name:ex,
+      const legacy=content.sections.find(x=>x.kind==="job"&&!x.parent_id&&x.name===ex);
+      if(!exists&&legacy){legacy.parent_id=c.id;changed=true;}
+      else if(!exists){content.sections.push({id:"exam-"+cat.slug+"-"+slugify(ex),kind:"job",name:ex,
         publication_id:null,parent_id:c.id});changed=true;}
     }
   }
@@ -125,6 +171,7 @@ function ensureCategories(){
     const cat=content.sections.find(x=>x.kind==="category"&&x.name===catName);
     if(sec&&cat){sec.parent_id=cat.id;changed=true;}
   }
+  if(dedupeSections())changed=true;
   return changed;
 }
 function seedContent(){
@@ -194,6 +241,7 @@ const cloud={
       sb("/rest/v1/bookmarks?select=question_id&limit=5000")
     ]);
     content={publications,sections,topics,questions};
+    dedupeSections();
     mine={attempts:attempts.filter(a=>a.status==='submitted'),bookmarks:bookmarks.map(b=>b.question_id)};
   },
   async upsert(table,row){
@@ -368,11 +416,12 @@ function prepPct(sectionName){
 }
 function weekStrip(){
   const days=[];const today=new Date();today.setHours(0,0,0,0);
+  const dayNames=["रवि","सोम","मंगल","बुध","गुरु","शुक्र","शनि"];
   for(let i=6;i>=0;i--){
-    const d=new Date(today-i*864e5);
+    const d=new Date(today);d.setDate(today.getDate()-i);
     const done=mine.attempts.some(a=>{const t=new Date(a.created_at||a.date);t.setHours(0,0,0,0);return t.getTime()===d.getTime();});
-    days.push('<div class="wday'+(done?" done":"")+(i===0?" today":"")+'"><span>'+
-      "SMTWTFS"[d.getDay()]+"</span><b>"+d.getDate()+"</b></div>");
+    days.push('<div class="wday'+(done?" done":"")+(i===0?" today":"")+'"'+(i===0?' aria-label="आज" title="आज"':"")+'><span>'+
+      dayNames[d.getDay()]+"</span><b>"+d.getDate()+"</b>"+(i===0?'<small class="wday-today">आज</small>':"")+"</div>");
   }
   return '<div class="weekstrip">'+days.join("")+"</div>";
 }
@@ -389,7 +438,7 @@ function renderAuth(msg,ok){
    '<div class="auth-points">'+
   '<div>'+ic("target")+'<div><b>All Government Exams</b><span>SSC, Railway, Banking, Defence, Police, UPSC, State PSC, Teaching</span></div></div>'+
   '<div>'+ic("book")+'<div><b>Book-wise Practice</b><span>Publication → Book → Chapter</span></div></div>'+
-  '<div>'+ic("chart")+'<div><b>Result Analysis</b><span>Accuracy, mistakes notebook, history</span></div></div></div></div>'+
+  '<div>'+ic("chart")+'<div><b>Result Analysis</b><span>Accuracy, गलतियों की Copy, history</span></div></div></div></div>'+
   '<div class="auth-main"><div class="auth-card"><h2>'+(authMode==="in"?"Welcome back":authMode==="up"?"Create your account":"Reset password")+"</h2>"+
   '<p class="muted small" style="margin:4px 0 0">'+(authMode==="in"?"Sign in to continue your preparation.":authMode==="up"?"One account for your tests, history and bookmarks.":"Enter your email and we will send a reset link.")+"</p>"+
   (authMode==="up"?'<label>Full Name</label><div class="field">'+ic("user")+'<input id="auName" type="text" autocomplete="name" placeholder="Your full name" value="'+esc(authDraft.name)+'"></div>':"")+
@@ -475,10 +524,11 @@ function render(){
   else if(v==="exams")$("#app").innerHTML=shell(examsHTML(),"exams");
   else if(v==="practice")$("#app").innerHTML=shell(practiceHTML(),"practice");
   else if(v==="category")$("#app").innerHTML=shell(categoryHTML(view.id),"exams");
-  else if(v==="section")$("#app").innerHTML=shell(sectionHTML(view.id),"home");
-  else if(v==="topic")$("#app").innerHTML=shell(topicHTML(view.id),"home");
+  else if(v==="section")$("#app").innerHTML=shell(sectionHTML(view.id),"exams");
+  else if(v==="topic")$("#app").innerHTML=shell(topicHTML(view.id),"exams");
   else if(v==="history")$("#app").innerHTML=shell(historyHTML(),"history");
-  else if(v==="bookmarks")$("#app").innerHTML=shell(bookmarksHTML(),"bookmarks");
+  else if(v==="bookmarks")$("#app").innerHTML=shell(bookmarksHTML(),"practice");
+  else if(v==="mistakes")$("#app").innerHTML=shell(mistakesHTML(),"practice");
   else if(v==="settings")$("#app").innerHTML=shell(settingsHTML(),"settings");
   else if(v==="attempt")$("#app").innerHTML=shell(attemptHTML(view.id),"history");
   else if(v==="test")return renderTest();
@@ -507,7 +557,7 @@ function sectionCard(s,i){
     '<span class="exam-main"><b>'+esc(s.name)+"</b>"+
     '<span class="exam-sub">'+(s.kind==="book"?esc(pubName(s.publication_id)):(sectionById(s.parent_id)?esc(sectionById(s.parent_id).name)+" • ":"")+"Subject-wise mock tests")+"</span>"+
     '<span class="meta"><span class="chip">'+topics+(s.kind==="book"?" Chapters":" Subjects")+'</span>'+
-    (qs?'<span class="chip chip-accent">'+qs+' Questions</span>':'<span class="chip">No tests yet</span>')+"</span></span>"+
+    (qs?'<span class="chip chip-accent">'+qs+' Questions</span>':'<span class="chip">Tests जल्द आएँगे</span>')+"</span></span>"+
     (pct?'<span class="ring" style="--p:'+pct+'"><span>'+pct+'%</span></span>':'<span class="exam-go">'+ic("chevR")+'</span>')+
     '<span class="exam-chev">'+ic("chevR")+"</span></button>";
 }
@@ -561,52 +611,48 @@ function homeHTML(){
   const doneToday=mine.attempts.some(a=>{const t=new Date(a.created_at||a.date);t.setHours(0,0,0,0);return t.getTime()===today.getTime();});
   const rec=recommendedTopics();
   const feat=rec[0]||null;
-  let h='<div class="hello-card"><div class="hello-main"><h2>Hello, '+esc(prettyName())+'!</h2>'+
-    '<p>'+(doneToday?"आज का mock test पूरा हुआ — बढ़िया! लक्ष्य के साथ आगे बढ़ो।":"Let's achieve your goal together — आज का लक्ष्य: 1 mock test")+"</p></div>"+
-    '<button class="iconbtn hello-bell" data-act="nav" data-v="history" title="My attempts">'+ic("bell")+(mine.attempts.length?'<i class="dot"></i>':"")+"</button></div>";
-  h+='<div class="searchbar">'+ic("search")+'<input id="homeSearch" placeholder="Search exam, subject, book…" autocomplete="off"></div>'+
-     '<div id="searchResults"></div>';
+  let h="";
   if(resumeSnap)h+='<div class="resume-card vf"><div class="resume-ic">'+ic("play")+'</div><div class="resume-main"><b>Resume where you left</b>'+
     '<span>'+esc(resumeSnap.sectionName)+" • "+esc(resumeSnap.topicName)+" • "+
     Object.keys(resumeSnap.answers||{}).length+"/"+resumeSnap.questions.length+" answered</span></div>"+
     '<div class="resume-btns"><button class="btn btn-primary sm" data-act="resume">Resume</button>'+
     '<button class="btn btn-ghost sm" data-act="discard-resume">Discard</button></div></div>';
+  /* One hero only: greeting + goal + the single primary action.
+     "Start Now" appears only when a real test sits behind it. */
+  h+='<div class="featured hero-one"><div class="featured-main">'+
+    '<span class="featured-kicker">'+ic("target")+" Government Job Mock Tests</span>"+
+    "<h2>Hello, "+esc(prettyName())+"!</h2>"+
+    "<p>"+(doneToday?"आज का mock test पूरा हुआ — बढ़िया! लक्ष्य के साथ आगे बढ़ो।":"आज का लक्ष्य: 1 mock test — SSC, Railway, Banking, Defence, Police, UPSC, State PSC और Teaching।")+"</p>";
   if(feat){
-    h+='<div class="featured"><div class="featured-main"><span class="featured-kicker">'+ic("target")+" Featured Mock Test</span>"+
-      "<h2>"+esc(feat.sec.name)+"</h2><p>"+esc(feat.t.name)+" • "+feat.qs+" questions ready"+
-      (feat.pct!=null?" • your score "+feat.pct+"% — improve it":"")+"</p>"+
-      '<button class="btn btn-accent" data-act="start-setup" data-id="'+feat.sec.id+'" data-topic="'+feat.t.id+'">Start Now '+ic("chevR")+"</button></div>"+
-      '<img class="featured-logo" src="icon.svg" alt=""></div>';
+    h+="<p class='hero-feat'>"+esc(feat.sec.name)+" • "+esc(feat.t.name)+" • "+feat.qs+" questions ready"+
+      (feat.pct!=null?" • आपका score "+feat.pct+"% — इसे बेहतर करो":"")+"</p>"+
+      '<div class="hero-cta"><button class="btn btn-accent" data-act="start-setup" data-id="'+feat.sec.id+'" data-topic="'+feat.t.id+'">Start Now '+ic("chevR")+"</button>"+
+      '<button class="btn btn-hero-ghost" data-act="scroll-books">'+ic("book")+" Books</button></div>";
   }else{
-    h+='<div class="featured"><div class="featured-main"><span class="featured-kicker">'+ic("target")+" Government Job Mock Tests</span>"+
-      "<h2>All Government Exams</h2><p>SSC, Railway, Banking, Defence, Police, UPSC, State PSC और Teaching — subject-wise और book-wise MCQ practice, असली CBT जैसा interface।</p>"+
-      '<div class="hero-cta"><button class="btn btn-accent" data-act="scroll-jobs">Start Now '+ic("chevR")+"</button>"+
-      '<button class="btn btn-hero-ghost" data-act="scroll-books">'+ic("book")+" Books</button></div></div>"+
-      '<img class="featured-logo" src="icon.svg" alt=""></div>';
+    h+="<p class='hero-feat'>Tests जल्द आ रहे हैं — तब तक exam categories और Books देखिए।</p>"+
+      '<div class="hero-cta"><button class="btn btn-accent" data-act="scroll-jobs">Browse Categories '+ic("chevR")+"</button>"+
+      '<button class="btn btn-hero-ghost" data-act="scroll-books">'+ic("book")+" Books</button></div>";
   }
-  h+='<div class="quick-row">'+
-    '<button class="quick" data-act="scroll-jobs"><span class="quick-ic q1">'+ic("check")+"</span>Mock Tests</button>"+
-    '<button class="quick" data-act="nav" data-v="practice"><span class="quick-ic q2">'+ic("book")+"</span>Chapter Practice</button>"+
-    '<button class="quick" data-act="scroll-books"><span class="quick-ic q3">'+ic("layers")+"</span>Books</button>"+
-    '<button class="quick" data-act="nav" data-v="history"><span class="quick-ic q4">'+ic("chart")+"</span>Analytics</button></div>";
+  h+='</div><img class="featured-logo" src="icon.svg" alt=""></div>';
+  h+='<div class="searchbar" style="margin-top:16px">'+ic("search")+'<input id="homeSearch" placeholder="Search exam, subject, book…" autocomplete="off"></div>'+
+     '<div id="searchResults"></div><div id="homeBody">';
   h+='<div class="sec-head"><h2>Your Preparation</h2></div><div class="prep-grid">'+
-    '<div class="prep-card"><b class="prep-green" data-count="'+acc+'" data-suffix="%">0%</b><span>Accuracy</span></div>'+
-    '<div class="prep-card"><b class="prep-red" data-count="'+mine.attempts.length+'">0</b><span>Tests Given</span></div>'+
-    '<button class="prep-card" data-act="start-wrong" '+(wrong?"":"disabled")+'><b class="prep-blue" data-count="'+wrong+'">0</b><span>Mistakes Pending</span></button>'+
-    '<div class="prep-card"><b class="prep-green2">'+streakDays()+' <small>Days</small></b><span>Streak</span></div></div>';
-  h+=weekStrip();
-  h+='<div class="sec-head"><h2>Recommended Tests</h2><div class="sp"></div>'+
-     '<button class="btn btn-ghost sm" data-act="nav" data-v="exams">See All</button></div>';
-  h+=rec.length?'<div class="list">'+rec.slice(0,3).map(r=>
+    '<div class="prep-card"><b class="'+(acc>=60?"prep-good":"prep-navy")+'" data-count="'+acc+'" data-suffix="%">0%</b><span>Accuracy</span></div>'+
+    '<div class="prep-card"><b class="prep-navy" data-count="'+mine.attempts.length+'">0</b><span>Tests Given</span></div>'+
+    '<button class="prep-card" data-act="open-mistakes"><b class="prep-navy" data-count="'+wrong+'">0</b><span>Mistakes Pending</span></button>'+
+    '<div class="prep-card"><b class="prep-navy">'+streakDays()+' <small>Days</small></b><span>Streak</span></div></div>';
+  if(rec.length){
+    h+='<div class="sec-head"><h2>Recommended Tests</h2><div class="sp"></div>'+
+       '<button class="btn btn-ghost sm" data-act="nav" data-v="exams">See All</button></div>';
+    h+='<div class="list">'+rec.slice(0,3).map(r=>
       '<div class="list-item rec-item"><span class="exam-ic sm '+catMeta((sectionById(r.sec.parent_id)||{}).name).cls+'">'+ic(catMeta((sectionById(r.sec.parent_id)||{}).name).icon)+"</span>"+
       '<span class="attempt-main"><b>'+esc(r.sec.name)+'</b><span>'+esc(r.t.name)+" • "+r.qs+" questions"+
-      (r.pct!=null?" • your score "+r.pct+"%":"")+'</span></span>'+
-      '<button class="btn btn-primary sm" data-act="start-setup" data-id="'+r.sec.id+'" data-topic="'+r.t.id+'">Start Test</button></div>').join("")+"</div>"
-    :'<div class="empty">'+emptyArt("target")+'<b>No tests ready yet</b><span>Questions add होते ही यहाँ आपके लिए test दिखेंगे। तब तक exam categories और Books देखिए।</span></div>';
-  h+='<div class="chips-row" id="jobsAnchor">'+
-    categories().map(c=>'<button class="exam-chip '+catMeta(c.name).cls+'" data-act="open-category" data-id="'+c.id+'">'+ic(catMeta(c.name).icon)+esc(c.name)+"</button>").join("")+
-    '<button class="exam-chip ex-book" data-act="scroll-books">'+ic("book")+"Books</button></div>";
-  h+='<div class="sec-head"><h2>Exam Categories</h2><div class="sp"></div>'+
+      (r.pct!=null?" • आपका score "+r.pct+"%":"")+'</span></span>'+
+      '<button class="btn btn-primary sm" data-act="start-setup" data-id="'+r.sec.id+'" data-topic="'+r.t.id+'">Start Test</button></div>').join("")+"</div>";
+  }else{
+    h+='<div class="slim-empty">'+ic("target")+'<span><b>Recommended Tests</b> — questions आते ही यहाँ आपके लिए test दिखेंगे।</span></div>';
+  }
+  h+='<div class="sec-head" id="jobsAnchor"><h2>Exam Categories</h2><div class="sp"></div>'+
      '<button class="btn btn-ghost sm" data-act="nav" data-v="exams">View All</button></div>';
   h+='<div class="category-grid">'+categories().map((c,i)=>categoryCard(c,i)).join("")+"</div>";
   h+=subjectTiles();
@@ -617,14 +663,14 @@ function homeHTML(){
     h+='<div class="pub-head"><span class="pub-ic">'+ic("layers")+"</span><h3>"+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
        (isAdmin()?'<div class="sp"></div><button class="btn btn-danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
     h+=pb.length?'<div class="book-shelf">'+pb.map((s,i)=>sectionCard(s,i)).join("")+"</div>"
-      :'<div class="empty">'+emptyArt("book")+'<b>No books added yet</b><span>'+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+'</span></div>';
+      :'<div class="empty">'+emptyArt("book")+'<b>अभी कोई book नहीं है</b><span>'+(isAdmin()?"पहली book जोड़ने के लिए + Add Book दबाइए।":"Books जल्द यहाँ दिखेंगी।")+'</span></div>';
   }
-  if(!content.publications.length)h+='<div class="empty">'+emptyArt("book")+'<b>No publications yet</b></div>';
+  if(!content.publications.length)h+='<div class="empty">'+emptyArt("book")+'<b>अभी कोई publication नहीं है</b></div>';
   if(mine.attempts.length){
     h+='<div class="sec-head"><h2>Recent Tests</h2><div class="sp"></div><button class="btn btn-ghost sm" data-act="nav" data-v="history">View All</button></div><div class="list">'+
       mine.attempts.slice(0,3).map(attemptItem).join("")+"</div>";
   }
-  return h;
+  return h+"</div>";
 }
 
 function attemptItem(a){
@@ -642,28 +688,28 @@ function categoryCard(c,i){
   const qs=exams.reduce((n,e)=>n+sectionQCount(e.id),0);
   const names=exams.slice(0,3).map(e=>e.name.replace(/^SSC /,""));
   return '<button class="category-card '+meta.cls+'" style="--i:'+(i||0)+'" data-act="open-category" data-id="'+c.id+'" data-name="'+esc(c.name.toLowerCase())+'">'+
-    '<span class="cat-top"><span class="exam-ic">'+ic(meta.icon)+'</span><span class="cat-count">'+exams.length+" exams</span></span><b>"+esc(c.name)+"</b>"+
+    '<span class="cat-top"><span class="exam-ic">'+ic(meta.icon)+'</span><span class="cat-count">'+exams.length+" exam types</span></span><b>"+esc(c.name)+"</b>"+
     '<span class="cat-names">'+names.map(n=>"<i>"+esc(n)+"</i>").join("")+(exams.length>3?"<i>+"+(exams.length-3)+"</i>":"")+"</span>"+
-    "<span>"+(qs?qs+" questions ready":"Content coming soon")+"</span></button>";
+    "<span>"+(qs?qs+" questions ready":"Tests coming soon")+"</span></button>";
 }
 function categoryHTML(id){
   const c=sectionById(id);if(!c||c.kind!=="category"){view={name:"exams"};return examsHTML();}
   const meta=catMeta(c.name),exams=examsOf(id);
   let h='<button class="back" data-act="nav" data-v="exams">'+ic("chevL")+' Exams</button>'+
     '<div class="section-hero '+meta.cls+'"><span class="section-ic">'+ic(meta.icon)+'</span>'+
-    '<div class="section-hero-main"><h2>'+esc(c.name)+"</h2><p>Choose your exam to start practice.</p>"+
+    '<div class="section-hero-main"><h2>'+esc(c.name)+"</h2><p>Practice शुरू करने के लिए अपना exam चुनिए।</p>"+
     '<div class="meta"><span class="chip chip-light">'+exams.length+' Exams</span>'+
     '<span class="chip chip-light">'+exams.reduce((n,e)=>n+sectionQCount(e.id),0)+' Questions</span></div></div></div>';
   h+='<div class="sec-head"><h2>Exams</h2><div class="sp"></div>'+
      (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-job" data-parent="'+id+'">'+ic("plus")+" Add Exam</button>":"")+"</div>";
   h+=exams.length?'<div class="jobstrip">'+exams.map((e,i)=>sectionCard(e,i)).join("")+"</div>"
-    :'<div class="empty">'+emptyArt("target")+'<b>No exams yet</b><span>Exams will appear here.</span></div>';
+    :'<div class="empty">'+emptyArt("target")+'<b>अभी कोई exam नहीं है</b><span>Exams यहाँ दिखेंगे।</span></div>';
   return h;
 }
 function examsHTML(){
   const books=content.sections.filter(x=>x.kind==="book");
-  let h='<div class="page-head"><span class="page-ic">'+ic("target")+"</span><div><h2>Exams</h2><p>All government exam categories, plus book-wise practice.</p></div></div>";
-  h+='<div class="searchbar" style="margin-bottom:16px">'+ic("search")+'<input id="examSearch" placeholder="Search category or exam…" autocomplete="off"></div><div id="examSearchResults"></div>';
+  let h='<div class="page-head"><span class="page-ic">'+ic("target")+"</span><div><h2>Exams</h2><p>सभी सरकारी exam categories और book-wise practice एक जगह।</p></div></div>";
+  h+='<div class="searchbar" style="margin-bottom:16px">'+ic("search")+'<input id="examSearch" placeholder="Search category or exam…" autocomplete="off"></div><div id="examSearchResults"></div><div id="examsBody">';
   h+='<div class="sec-head" style="margin-top:6px"><h2>Government Exams</h2></div>';
   h+='<div class="category-grid">'+categories().map((c,i)=>categoryCard(c,i)).join("")+"</div>";
   h+='<div class="sec-head"><h2>Books</h2><div class="sp"></div>'+
@@ -673,16 +719,16 @@ function examsHTML(){
     h+='<div class="pub-head"><span class="pub-ic">'+ic("layers")+"</span><h3>"+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
        (isAdmin()?'<div class="sp"></div><button class="btn btn-danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
     h+=pb.length?'<div class="book-shelf">'+pb.map((x,i)=>sectionCard(x,i)).join("")+"</div>"
-      :'<div class="empty">'+emptyArt("book")+'<b>No books added yet</b><span>'+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+'</span></div>';
+      :'<div class="empty">'+emptyArt("book")+'<b>अभी कोई book नहीं है</b><span>'+(isAdmin()?"पहली book जोड़ने के लिए + Add Book दबाइए।":"Books जल्द यहाँ दिखेंगी।")+'</span></div>';
   }
-  return h;
+  return h+"</div>";
 }
 function practiceHTML(){
   const wrong=wrongQuestions().length;
   const bm=mine.bookmarks.length;
-  let h='<div class="page-head"><span class="page-ic">'+ic("zap")+"</span><div><h2>Practice</h2><p>Revision, bookmarks and subject practice.</p></div></div>";
+  let h='<div class="page-head"><span class="page-ic">'+ic("zap")+"</span><div><h2>Practice</h2><p>Revision, bookmarks और subject-wise practice।</p></div></div>";
   h+='<div class="practice-grid">'+
-    '<button class="practice-card" data-act="start-wrong" '+(wrong?"":"disabled")+'><span class="stat-ic st-3">'+ic("note")+"</span><b>Galtiyon ki Copy</b><span>"+wrong+" mistakes pending revision</span></button>"+
+    '<button class="practice-card" data-act="open-mistakes"><span class="stat-ic st-3">'+ic("note")+"</span><b>गलतियों की Copy</b><span>"+(wrong?wrong+" गलत सवाल revision के लिए":"अभी कोई गलत सवाल नहीं है")+"</span></button>"+
     '<button class="practice-card" data-act="nav" data-v="bookmarks"><span class="stat-ic st-2">'+ic("bookmark")+"</span><b>Bookmarks</b><span>"+bm+" saved questions</span></button></div>";
   h+=subjectTiles();
   h+='<div class="sec-head"><h2>Exam-wise Practice</h2></div><div class="chips-row" style="padding-top:2px">'+
@@ -713,7 +759,7 @@ function sectionHTML(id){
         '<div class="topic-actions">'+(n?'<button class="btn btn-primary sm" data-act="start-setup" data-id="'+id+'" data-topic="'+t.id+'">'+ic("play")+' Test</button>':"")+
         (isAdmin()?'<button class="btn btn-danger sm" data-act="del-topic" data-id="'+t.id+'">Delete</button>':"")+"</div></div>";
     }).join("")+"</div>"
-    :'<div class="empty">'+emptyArt("layers")+'<b>No tests yet</b><span>'+(isAdmin()?"Add subjects/chapters and questions to start this exam.":"Content for this exam is coming soon.")+'</span></div>';
+    :'<div class="empty">'+emptyArt("layers")+'<b>अभी कोई test नहीं है</b><span>'+(isAdmin()?"इस exam को शुरू करने के लिए subjects/chapters और questions जोड़िए।":"इस exam का content जल्द आ रहा है।")+'</span></div>';
   if(isAdmin())
     h+='<div style="margin-top:26px;text-align:center"><button class="btn btn-danger sm" data-act="del-section" data-id="'+id+'">Delete this '+(s.kind==="book"?"book":"job section")+"</button></div>";
   return h;
@@ -733,7 +779,7 @@ function topicHTML(id){
        '<button class="btn btn-ghost" style="flex:1" data-act="import" data-id="'+id+'">'+ic("download")+' Bulk Import</button></div>';
   h+='<div class="sec-head"><h2>Questions</h2></div>';
   if(!qs.length)
-    h+='<div class="empty">'+emptyArt("note")+'<b>No questions yet</b><span>'+(isAdmin()?"Add questions one by one or bulk import them.":"Content will appear here soon.")+'</span></div>';
+    h+='<div class="empty">'+emptyArt("note")+'<b>अभी कोई सवाल नहीं है</b><span>'+(isAdmin()?"सवाल एक-एक करके जोड़िए या bulk import कीजिए।":"Content जल्द यहाँ दिखेगा।")+'</span></div>';
   else
     h+='<div class="searchbar" style="margin-bottom:14px">'+ic("search")+'<input id="qSearch" placeholder="Search questions…"></div><div class="list" id="qList">'+
        qs.map((q,i)=>questionItem(q,i)).join("")+"</div>";
@@ -756,8 +802,9 @@ function questionItem(q,i){
 
 /* ---------------- history / bookmarks / settings ---------------- */
 function historyHTML(){
-  let h='<div class="page-head"><span class="page-ic">'+ic("history")+"</span><div><h2>Test History</h2><p>Your past mock tests with full review.</p></div></div>";
-  if(!mine.attempts.length)return h+'<div class="empty">'+emptyArt("history")+'<b>No tests given yet</b><span>Start your first mock test from Home.</span></div>';
+  let h='<div class="page-head"><span class="page-ic">'+ic("history")+"</span><div><h2>Analysis</h2><p>आपके पिछले mock tests, हफ़्ते की practice और पूरा review।</p></div></div>";
+  h+='<div class="sec-head" style="margin-top:4px"><h2>इस हफ़्ते की Practice</h2></div>'+weekStrip();
+  if(!mine.attempts.length)return h+'<div class="empty" style="margin-top:18px">'+emptyArt("history")+'<b>अभी कोई test नहीं दिया है</b><span>पहला mock test Home से शुरू कीजिए — result और analysis यहाँ दिखेगा।</span></div>';
   // subject-wise performance
   const byTopic={};
   for(const a of mine.attempts){
@@ -770,12 +817,20 @@ function historyHTML(){
       '<div class="progress"><i class="'+(p>=60?"bar-good":p>=40?"bar-mid":"bar-bad")+'" style="--w:'+p+'%"></i></div></div>';}).join("")+"</div>";
   return h+'<div class="list">'+mine.attempts.map(attemptItem).join("")+"</div>";
 }
+function mistakesHTML(){
+  const qs=wrongQuestions();
+  let h='<div class="page-head"><span class="page-ic">'+ic("note")+"</span><div><h2>गलतियों की Copy</h2><p>गलत हुए सवाल यहाँ जमा होते हैं — इन्हीं का revision सबसे ज़्यादा काम आता है।</p></div></div>";
+  if(qs.length)h+='<button class="btn btn-accent block" data-act="start-wrong" style="margin-bottom:16px">'+ic("play")+' Revise Mistakes ('+qs.length+")</button>";
+  return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
+    :'<div class="empty">'+emptyArt("note")+'<b>अभी कोई गलत सवाल नहीं है</b><span>Mock test देने के बाद गलत हुए सवाल अपने-आप यहाँ आ जाएँगे, फिर आप उनका revision कर सकेंगे।</span>'+
+     '<button class="btn btn-accent" style="margin-top:16px" data-act="nav" data-v="exams">Browse Exams</button></div>');
+}
 function bookmarksHTML(){
   const qs=content.questions.filter(q=>mine.bookmarks.includes(q.id));
-  let h='<div class="page-head"><span class="page-ic">'+ic("bookmark")+"</span><div><h2>Bookmarks</h2><p>Saved questions for quick revision.</p></div></div>";
+  let h='<div class="page-head"><span class="page-ic">'+ic("bookmark")+"</span><div><h2>Bookmarks</h2><p>तुरंत revision के लिए बचाए हुए सवाल।</p></div></div>";
   if(qs.length)h+='<button class="btn btn-accent block" data-act="start-bookmarks" style="margin-bottom:16px">'+ic("play")+' Practice Bookmarked Questions</button>';
   return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
-    :'<div class="empty">'+emptyArt("bookmark")+'<b>No bookmarks yet</b><span>Tap the bookmark icon on any question to save it here.</span></div>');
+    :'<div class="empty">'+emptyArt("bookmark")+'<b>अभी कोई bookmark नहीं है</b><span>किसी सवाल पर bookmark icon दबाइए, वो यहाँ बच जाएगा।</span></div>');
 }
 function wrongQuestions(){
   const seen=new Map();
@@ -798,7 +853,7 @@ function settingsHTML(){
   '<div class="menu-card">'+
   row("list","My Attempts","nav",'data-v="history"')+
   row("bookmark","Bookmarks","nav",'data-v="bookmarks"')+
-  row("note","Mistake Notebook"+(wrong?' <span class="menu-badge">'+wrong+"</span>":""),"start-wrong",wrong?"":"disabled")+
+  row("note","गलतियों की Copy"+(wrong?' <span class="menu-badge">'+wrong+"</span>":""),"open-mistakes")+
   '<div class="menu-row menu-static"><span class="menu-ic">'+ic("moon")+'</span><span class="menu-label">Dark Mode</span>'+
   '<button class="switch '+(dark?"on":"")+'" data-act="theme-toggle" role="switch" aria-checked="'+dark+'" aria-label="Dark mode"><i></i></button></div>'+
   (deferredInstall?row("download","Install App","install"):"")+
@@ -865,7 +920,7 @@ function resultHTML(a){
       :'<p class="muted small" style="margin-top:8px">No review data for this attempt.</p>')+"</div>"+
     '<button class="btn btn-ghost block btn-lg" style="margin-top:16px" data-act="nav" data-v="exams">Try Another Test</button>'+
     ((a.review||[]).some(r=>r.picked>=0&&r.picked!==r.answer)
-      ?"<div class='sec-head'><h2>Galtiyon ki Copy</h2><div class='sp'></div>"+
+      ?"<div class='sec-head'><h2>गलतियों की Copy</h2><div class='sp'></div>"+
        "<button class='btn btn-accent sm' data-act='start-wrong'>"+ic("play")+" Revise Mistakes</button></div>"+
        reviewHTML((a.review||[]).filter(r=>r.picked>=0&&r.picked!==r.answer)):"")+
     "<div class='sec-head'><h2>Full Review</h2></div>"+reviewHTML(a.review||[]);
@@ -1092,7 +1147,7 @@ document.addEventListener("click",async e=>{
     else if(act==="theme"){setTheme(el.dataset.t);render();toast(el.dataset.t==="dark"?"Dark mode on":"Light mode on");}
     else if(act==="theme-toggle"){const t=currentTheme()==="dark"?"light":"dark";setTheme(t);render();toast(t==="dark"?"Dark mode on":"Light mode on");}
     else if(act==="scroll-analysis"){const t=document.getElementById("analysisAnchor");if(t)t.scrollIntoView({behavior:"smooth",block:"start"});}
-    else if(act==="help"){modal("<h3>Help & Support</h3><p class='muted'>Test शुरू करने के लिए Exams से category चुनिए, फिर exam और subject। Book-wise practice के लिए Books section देखिए। गलत सवाल Galtiyon ki Copy में मिलेंगे।</p><p class='muted' style='margin-top:10px'>"+(CLOUD?"आपका data cloud में sync होता है।":"अभी Local Mode है — data इसी device पर रहता है, इसलिए browser data clear करने से पहले सोचिए।")+"</p><button class='btn btn-accent block' data-act='close-modal' style='margin-top:20px'>OK</button>");}
+    else if(act==="help"){modal("<h3>Help & Support</h3><p class='muted'>Test शुरू करने के लिए Exams से category चुनिए, फिर exam और subject। Book-wise practice के लिए Books section देखिए। गलत सवाल गलतियों की Copy में मिलेंगे।</p><p class='muted' style='margin-top:10px'>"+(CLOUD?"आपका data cloud में sync होता है।":"अभी Local Mode है — data इसी device पर रहता है, इसलिए browser data clear करने से पहले सोचिए।")+"</p><button class='btn btn-accent block' data-act='close-modal' style='margin-top:20px'>OK</button>");}
     else if(act==="about"){modal("<div style='text-align:center'><img src='icon.svg' alt='' style='width:76px;height:76px;border-radius:19px'><h3 style='margin-top:12px'>"+esc(CFG.APP_NAME||"Mock View")+"</h3><p class='muted small'>"+esc(CFG.TAGLINE||"")+"<br>Version "+esc(CFG.VERSION||"")+"</p><p class='muted' style='margin-top:12px'>सफलता का सही लक्ष्य, सही practice के साथ।</p></div><button class='btn btn-accent block' data-act='close-modal' style='margin-top:20px'>Close</button>");}
     else if(act==="nav"){view={name:el.dataset.v};render();}
     else if(act==="logout"){if(await confirmBox("Sign out?","You will need to sign in again to use the app.","Sign Out"))signOut();}
@@ -1112,7 +1167,10 @@ document.addEventListener("click",async e=>{
     else if(act==="open-attempt"){view={name:"attempt",id};render();}
     else if(act==="start-setup")startSetup(id,el.dataset.topic||null);
     else if(act==="start-bookmarks")startSetup(null,null,{questions:content.questions.filter(q=>mine.bookmarks.includes(q.id)),sectionName:"Revision",topicName:"Bookmarks"});
-    else if(act==="start-wrong")startSetup(null,null,{questions:wrongQuestions(),sectionName:"Revision",topicName:"Wrong Questions"});
+    else if(act==="open-mistakes"){view={name:"mistakes"};render();}
+    else if(act==="start-wrong"){const wq=wrongQuestions();
+      if(wq.length)startSetup(null,null,{questions:wq,sectionName:"Revision",topicName:"गलतियों की Copy"});
+      else{view={name:"mistakes"};render();}}
     else if(act==="pick"){if(test.checked[test.cur])return;test.answers[test.cur]=parseInt(el.dataset.i);persistTest();renderTest();}
     else if(act==="next"){bankTime();test.cur++;renderTest();}
     else if(act==="prev"){bankTime();test.cur--;renderTest();}
@@ -1240,32 +1298,38 @@ document.addEventListener("input",e=>{
   if(e.target.id==="homeSearch"){
     const v=e.target.value.trim().toLowerCase();const box=document.getElementById("searchResults");
     if(!box)return;
+    const body=document.getElementById("homeBody");if(body)body.style.display=v?"none":"";
     if(!v){box.innerHTML="";return;}
     const hits=[];
     for(const sec of content.sections)if(sec.name.toLowerCase().includes(v))
       hits.push(sec.kind==="category"
-        ?{label:sec.name,sub:examsOf(sec.id).length+" exams",act:"open-category",id:sec.id,icon:ic(catMeta(sec.name).icon)}
+        ?{label:sec.name,sub:examsOf(sec.id).length+" exam types",act:"open-category",id:sec.id,icon:ic(catMeta(sec.name).icon)}
         :{label:sec.name,sub:sec.kind==="book"?pubName(sec.publication_id):(sectionById(sec.parent_id)?sectionById(sec.parent_id).name:"Exam"),act:"open-section",id:sec.id,icon:iconFor(sec.name)});
     for(const t of content.topics)if(t.name.toLowerCase().includes(v)){const sec=sectionById(t.section_id);
       hits.push({label:t.name,sub:sec?sec.name:"",act:"open-topic",id:t.id,icon:ic((SUBJECT_META[t.name]||{}).icon||"book")});}
-    box.innerHTML='<div class="search-results">'+(hits.length?hits.slice(0,8).map(h=>
+    const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.label.toLowerCase()+"|"+h.sub.toLowerCase();
+      if(seenHit.has(k))return false;seenHit.add(k);return true;});
+    box.innerHTML='<div class="search-results"><div class="sec-head" style="margin:14px 0 4px"><h2>Search Results</h2></div>'+(uniq.length?uniq.slice(0,8).map(h=>
       '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
-      :'<div class="empty" style="padding:18px"><b>No results</b><span>Try SSC, Railway, Maths, Khan Sir…</span></div>')+"</div>";
+      :'<div class="empty" style="padding:18px"><b>कोई result नहीं मिला</b><span>SSC, Railway, Maths या Khan Sir लिखकर देखिए।</span></div>')+"</div>";
     return;
   }
   if(e.target.id==="examSearch"){
     const v=e.target.value.trim().toLowerCase();const box=document.getElementById("examSearchResults");
     if(!box)return;
+    const body=document.getElementById("examsBody");if(body)body.style.display=v?"none":"";
     if(!v){box.innerHTML="";return;}
     const hits=[];
     for(const c of categories())if(c.name.toLowerCase().includes(v))
-      hits.push({label:c.name,sub:examsOf(c.id).length+" exams",act:"open-category",id:c.id,icon:ic(catMeta(c.name).icon)});
+      hits.push({label:c.name,sub:examsOf(c.id).length+" exam types",act:"open-category",id:c.id,icon:ic(catMeta(c.name).icon)});
     for(const ex of content.sections.filter(x=>x.kind==="job"))if(ex.name.toLowerCase().includes(v)){
       const cat=sectionById(ex.parent_id);
       hits.push({label:ex.name,sub:cat?cat.name:"Exam",act:"open-section",id:ex.id,icon:iconFor(ex.name)});}
-    box.innerHTML='<div class="search-results" style="margin-bottom:16px">'+(hits.length?hits.slice(0,10).map(h=>
+    const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.label.toLowerCase()+"|"+h.sub.toLowerCase();
+      if(seenHit.has(k))return false;seenHit.add(k);return true;});
+    box.innerHTML='<div class="search-results" style="margin-bottom:16px"><div class="sec-head" style="margin:4px 0"><h2>Search Results</h2></div>'+(uniq.length?uniq.slice(0,10).map(h=>
       '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
-      :'<div class="empty" style="padding:18px"><b>No results</b><span>Try SSC, Banking, NDA, BPSC…</span></div>')+"</div>";
+      :'<div class="empty" style="padding:18px"><b>कोई result नहीं मिला</b><span>SSC, Banking, NDA या BPSC लिखकर देखिए।</span></div>')+"</div>";
     return;
   }
   if(e.target.id==="qSearch"){
