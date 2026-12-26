@@ -308,13 +308,42 @@ const PATHS={
  award:'<circle cx="12" cy="9" r="6"/><path d="m8.5 14-2 7 5.5-3 5.5 3-2-7"/>',
  flag:'<path d="M5 21V4"/><path d="M5 4.5c4-2 7 2 12 0v8c-5 2-8-2-12 0"/>',
  eye:'<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
- user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>'
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>',
+ mail:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
+ moon:'<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/>'
 };
 const ic=(n,cls)=>'<svg class="ic '+(cls||"")+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+(PATHS[n]||PATHS.book)+"</svg>";
 const EXAM_META={SSC:{icon:"landmark",cls:"ex-ssc"},Railway:{icon:"train",cls:"ex-rail"},"Bihar Police":{icon:"shield",cls:"ex-police"}};
 const SUBJECT_META={Maths:{icon:"calc",cls:"sb-maths"},Reasoning:{icon:"puzzle",cls:"sb-reason"},English:{icon:"lang",cls:"sb-eng"},"GK / GS":{icon:"globe",cls:"sb-gk"}};
 const iconFor=name=>(EXAM_META[name]?ic(EXAM_META[name].icon):ic("book"));
 const examCls=name=>(EXAM_META[name]||{}).cls||"ex-book";
+
+/* ---- theme: system preference first time, then saved choice ---- */
+function currentTheme(){
+  try{const saved=localStorage.getItem("mv-theme");
+    if(saved==="dark"||saved==="light")return saved;}catch(_){}
+  return (typeof matchMedia!=="undefined"&&matchMedia("(prefers-color-scheme: dark)").matches)?"dark":"light";
+}
+function applyTheme(t){
+  if(typeof document==="undefined")return;
+  document.documentElement.dataset.theme=t;
+  const meta=document.querySelector('meta[name="theme-color"]');
+  if(meta)meta.setAttribute("content",t==="dark"?"#0b1412":"#063b33");
+}
+function setTheme(t){
+  try{localStorage.setItem("mv-theme",t);}catch(_){}
+  applyTheme(t);
+}
+if(typeof document!=="undefined")applyTheme(currentTheme());
+/* Warm inline-SVG illustration for empty states (no generic boxes). */
+function emptyArt(icon){
+  return '<svg class="empty-art" viewBox="0 0 160 104" fill="none" aria-hidden="true">'+
+   '<circle cx="80" cy="52" r="40" class="ea-ring"/><circle cx="80" cy="52" r="29" class="ea-ring2"/>'+
+   '<circle cx="34" cy="30" r="3" class="ea-dot"/><circle cx="128" cy="24" r="4" class="ea-dot2"/>'+
+   '<circle cx="122" cy="82" r="3" class="ea-dot"/><path d="M22 88h116" class="ea-ground"/>'+
+   '<g class="ea-ic" transform="translate(62,34) scale(1.5)">'+(PATHS[icon]||PATHS.book)+'</g></svg>';
+}
 const prettyName=()=>{
   const saved=me&&typeof me.name==="string"?me.name.trim():"";
   if(saved)return saved.length>24?saved.slice(0,24)+"…":saved;
@@ -361,7 +390,7 @@ function renderAuth(msg,ok){
   '<div class="auth-main"><div class="auth-card"><h2>'+(authMode==="in"?"Welcome back":authMode==="up"?"Create your account":"Reset password")+"</h2>"+
   '<p class="muted small" style="margin:4px 0 0">'+(authMode==="in"?"Sign in to continue your preparation.":authMode==="up"?"One account for your tests, history and bookmarks.":"Enter your email and we will send a reset link.")+"</p>"+
   (authMode==="up"?'<label>Full Name</label><div class="field">'+ic("user")+'<input id="auName" type="text" autocomplete="name" placeholder="Your full name" value="'+esc(authDraft.name)+'"></div>':"")+
-  '<label>Email</label><div class="field">'+ic("eye")+'<input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com" value="'+esc(authDraft.email)+'"></div>'+
+  '<label>Email</label><div class="field">'+ic("mail")+'<input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com" value="'+esc(authDraft.email)+'"></div>'+
   (authMode==="reset"?"":'<label>Password</label><div class="field">'+ic("shield")+'<input id="auPass" type="password" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••"></div>')+
   (msg?'<div class="'+(ok?"okmsg":"err")+'">'+esc(msg)+"</div>":"")+
   '<button class="btn btn-primary block" id="auGo" style="margin-top:22px">'+(authMode==="in"?"Sign In":authMode==="up"?"Create Account":"Send Reset Link")+"</button>"+
@@ -470,13 +499,13 @@ function sectionCard(s,i){
   const parent=sectionById(s.parent_id);
   const cls=s.kind==="book"?"ex-book":parent?catMeta(parent.name).cls:examCls(s.name);
   const icon=s.kind==="book"?ic("book"):parent?ic(catMeta(parent.name).icon):iconFor(s.name);
-  return '<button class="card exam-card '+cls+'" style="--i:'+(i||0)+'" data-act="open-section" data-id="'+s.id+'">'+
+  return '<button class="card exam-card '+(s.kind==="book"?"book-card ":"")+cls+'" style="--i:'+(i||0)+'" data-act="open-section" data-id="'+s.id+'">'+
     '<span class="exam-ic">'+icon+'</span>'+
     '<span class="exam-main"><b>'+esc(s.name)+"</b>"+
     '<span class="exam-sub">'+(s.kind==="book"?esc(pubName(s.publication_id)):(sectionById(s.parent_id)?esc(sectionById(s.parent_id).name)+" • ":"")+"Subject-wise mock tests")+"</span>"+
     '<span class="meta"><span class="chip">'+topics+(s.kind==="book"?" Chapters":" Subjects")+'</span>'+
     (qs?'<span class="chip chip-accent">'+qs+' Questions</span>':'<span class="chip">No tests yet</span>')+"</span></span>"+
-    '<span class="ring" style="--p:'+pct+'"><span>'+pct+'%</span></span>'+
+    (pct?'<span class="ring" style="--p:'+pct+'"><span>'+pct+'%</span></span>':'<span class="exam-go">'+ic("chevR")+'</span>')+
     '<span class="exam-chev">'+ic("chevR")+"</span></button>";
 }
 function subjectTiles(){
@@ -535,9 +564,9 @@ function homeHTML(){
     h+='<div class="pub-head"><span class="pub-ic">'+ic("layers")+"</span><h3>"+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
        (isAdmin()?'<div class="sp"></div><button class="btn btn-danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
     h+=pb.length?'<div class="book-shelf">'+pb.map((s,i)=>sectionCard(s,i)).join("")+"</div>"
-      :'<div class="empty"><span class="empty-ic">'+ic("book")+"</span><b>No books added yet</b><span>"+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+"</span></div>";
+      :'<div class="empty">'+emptyArt("book")+'<b>No books added yet</b><span>'+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+'</span></div>';
   }
-  if(!content.publications.length)h+='<div class="empty"><span class="empty-ic">'+ic("book")+"</span><b>No publications yet</b></div>";
+  if(!content.publications.length)h+='<div class="empty">'+emptyArt("book")+'<b>No publications yet</b></div>';
   if(mine.attempts.length){
     h+='<div class="sec-head"><h2>Recent Tests</h2><div class="sp"></div><button class="btn btn-ghost sm" data-act="nav" data-v="history">View All</button></div><div class="list">'+
       mine.attempts.slice(0,3).map(attemptItem).join("")+"</div>";
@@ -557,9 +586,11 @@ function attemptItem(a){
 function categoryCard(c,i){
   const meta=catMeta(c.name),exams=examsOf(c.id);
   const qs=exams.reduce((n,e)=>n+sectionQCount(e.id),0);
+  const names=exams.slice(0,3).map(e=>e.name.replace(/^SSC /,""));
   return '<button class="category-card '+meta.cls+'" style="--i:'+(i||0)+'" data-act="open-category" data-id="'+c.id+'" data-name="'+esc(c.name.toLowerCase())+'">'+
-    '<span class="exam-ic">'+ic(meta.icon)+"</span><b>"+esc(c.name)+"</b>"+
-    "<span>"+exams.length+" exams"+(qs?" • "+qs+" questions":"")+"</span></button>";
+    '<span class="cat-top"><span class="exam-ic">'+ic(meta.icon)+'</span><span class="cat-count">'+exams.length+" exams</span></span><b>"+esc(c.name)+"</b>"+
+    '<span class="cat-names">'+names.map(n=>"<i>"+esc(n)+"</i>").join("")+(exams.length>3?"<i>+"+(exams.length-3)+"</i>":"")+"</span>"+
+    "<span>"+(qs?qs+" questions ready":"Content coming soon")+"</span></button>";
 }
 function categoryHTML(id){
   const c=sectionById(id);if(!c||c.kind!=="category"){view={name:"exams"};return examsHTML();}
@@ -572,7 +603,7 @@ function categoryHTML(id){
   h+='<div class="sec-head"><h2>Exams</h2><div class="sp"></div>'+
      (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-job" data-parent="'+id+'">'+ic("plus")+" Add Exam</button>":"")+"</div>";
   h+=exams.length?'<div class="jobstrip">'+exams.map((e,i)=>sectionCard(e,i)).join("")+"</div>"
-    :'<div class="empty"><span class="empty-ic">'+ic("target")+"</span><b>No exams yet</b><span>Exams will appear here.</span></div>";
+    :'<div class="empty">'+emptyArt("target")+'<b>No exams yet</b><span>Exams will appear here.</span></div>';
   return h;
 }
 function examsHTML(){
@@ -588,7 +619,7 @@ function examsHTML(){
     h+='<div class="pub-head"><span class="pub-ic">'+ic("layers")+"</span><h3>"+esc(pub.name)+'</h3><span class="chip">'+pb.length+" Books</span>"+
        (isAdmin()?'<div class="sp"></div><button class="btn btn-danger sm" data-act="del-publication" data-id="'+pub.id+'">Delete</button>':"")+"</div>";
     h+=pb.length?'<div class="book-shelf">'+pb.map((x,i)=>sectionCard(x,i)).join("")+"</div>"
-      :'<div class="empty"><span class="empty-ic">'+ic("book")+"</span><b>No books added yet</b><span>"+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+"</span></div>";
+      :'<div class="empty">'+emptyArt("book")+'<b>No books added yet</b><span>'+(isAdmin()?"Tap + Add Book to add the first book.":"Books will appear here soon.")+'</span></div>';
   }
   return h;
 }
@@ -628,7 +659,7 @@ function sectionHTML(id){
         '<div class="topic-actions">'+(n?'<button class="btn btn-primary sm" data-act="start-setup" data-id="'+id+'" data-topic="'+t.id+'">'+ic("play")+' Test</button>':"")+
         (isAdmin()?'<button class="btn btn-danger sm" data-act="del-topic" data-id="'+t.id+'">Delete</button>':"")+"</div></div>";
     }).join("")+"</div>"
-    :'<div class="empty"><span class="empty-ic">'+ic("layers")+"</span><b>No tests yet</b><span>"+(isAdmin()?"Add subjects/chapters and questions to start this exam.":"Content for this exam is coming soon.")+"</span></div>";
+    :'<div class="empty">'+emptyArt("layers")+'<b>No tests yet</b><span>'+(isAdmin()?"Add subjects/chapters and questions to start this exam.":"Content for this exam is coming soon.")+'</span></div>';
   if(isAdmin())
     h+='<div style="margin-top:26px;text-align:center"><button class="btn btn-danger sm" data-act="del-section" data-id="'+id+'">Delete this '+(s.kind==="book"?"book":"job section")+"</button></div>";
   return h;
@@ -648,7 +679,7 @@ function topicHTML(id){
        '<button class="btn btn-ghost" style="flex:1" data-act="import" data-id="'+id+'">'+ic("download")+' Bulk Import</button></div>';
   h+='<div class="sec-head"><h2>Questions</h2></div>';
   if(!qs.length)
-    h+='<div class="empty"><span class="empty-ic">'+ic("note")+"</span><b>No questions yet</b><span>"+(isAdmin()?"Add questions one by one or bulk import them.":"Content will appear here soon.")+"</span></div>";
+    h+='<div class="empty">'+emptyArt("note")+'<b>No questions yet</b><span>'+(isAdmin()?"Add questions one by one or bulk import them.":"Content will appear here soon.")+'</span></div>';
   else
     h+='<div class="searchbar" style="margin-bottom:14px">'+ic("search")+'<input id="qSearch" placeholder="Search questions…"></div><div class="list" id="qList">'+
        qs.map((q,i)=>questionItem(q,i)).join("")+"</div>";
@@ -672,7 +703,7 @@ function questionItem(q,i){
 /* ---------------- history / bookmarks / settings ---------------- */
 function historyHTML(){
   let h='<div class="page-head"><span class="page-ic">'+ic("history")+"</span><div><h2>Test History</h2><p>Your past mock tests with full review.</p></div></div>";
-  if(!mine.attempts.length)return h+'<div class="empty"><span class="empty-ic">'+ic("history")+"</span><b>No tests given yet</b><span>Start your first mock test from Home.</span></div>";
+  if(!mine.attempts.length)return h+'<div class="empty">'+emptyArt("history")+'<b>No tests given yet</b><span>Start your first mock test from Home.</span></div>';
   // subject-wise performance
   const byTopic={};
   for(const a of mine.attempts){
@@ -682,7 +713,7 @@ function historyHTML(){
   h+='<div class="qcard perf-card" style="margin-bottom:16px"><h3>'+ic("chart")+' Subject Performance</h3>'+
     Object.entries(byTopic).map(([k,v])=>{const p=Math.round(v.sum/v.n);
       return '<div style="margin-top:12px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(k)+'</b> <span class="muted small">('+v.n+' tests)</span></span><b>'+p+'%</b></div>'+
-      '<div class="progress"><i style="width:'+p+'%"></i></div></div>';}).join("")+"</div>";
+      '<div class="progress"><i class="'+(p>=60?"bar-good":p>=40?"bar-mid":"bar-bad")+'" style="--w:'+p+'%"></i></div></div>';}).join("")+"</div>";
   return h+'<div class="list">'+mine.attempts.map(attemptItem).join("")+"</div>";
 }
 function bookmarksHTML(){
@@ -690,7 +721,7 @@ function bookmarksHTML(){
   let h='<div class="page-head"><span class="page-ic">'+ic("bookmark")+"</span><div><h2>Bookmarks</h2><p>Saved questions for quick revision.</p></div></div>";
   if(qs.length)h+='<button class="btn btn-accent block" data-act="start-bookmarks" style="margin-bottom:16px">'+ic("play")+' Practice Bookmarked Questions</button>';
   return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
-    :'<div class="empty"><span class="empty-ic">'+ic("bookmark")+"</span><b>No bookmarks yet</b><span>Tap the bookmark icon on any question to save it here.</span></div>");
+    :'<div class="empty">'+emptyArt("bookmark")+'<b>No bookmarks yet</b><span>Tap the bookmark icon on any question to save it here.</span></div>');
 }
 function wrongQuestions(){
   const seen=new Map();
@@ -704,6 +735,11 @@ function settingsHTML(){
   '<p class="muted small" style="margin:6px 0 0">'+(me.name?esc(me.name)+"<br>":"")+esc(me.email)+(isAdmin()?" • Admin":"")+"<br>"+
   (CLOUD?"Cloud Mode — data syncs across devices.":"Local Mode — data is stored on this device. Cloud setup will enable sync.")+"</p>"+
   '<button class="btn btn-ghost block" data-act="logout" style="margin-top:16px">Sign Out</button></div>'+
+  '<div class="qcard" style="margin-top:14px"><h3>Appearance</h3>'+
+  '<p class="muted small" style="margin:6px 0 0">रात में पढ़ने के लिए Dark mode — आँखों पर हल्का।</p>'+
+  '<div class="theme-toggle" role="group" aria-label="Theme">'+
+  '<button data-act="theme" data-t="light" class="'+(currentTheme()==="light"?"on":"")+'">'+ic("sun")+' Light</button>'+
+  '<button data-act="theme" data-t="dark" class="'+(currentTheme()==="dark"?"on":"")+'">'+ic("moon")+' Dark</button></div></div>'+
   '<div class="qcard" style="margin-top:14px"><h3>Revision</h3>'+
   '<p class="muted small" style="margin:6px 0 0">Questions you got wrong in past tests: <b>'+wrongQuestions().length+"</b></p>"+
   '<button class="btn btn-accent block" data-act="start-wrong" style="margin-top:14px" '+(wrongQuestions().length?"":"disabled")+'>'+ic("play")+' Revise Wrong Questions</button></div>'+
@@ -846,7 +882,7 @@ function renderTest(){
     test.questions.map((_,i)=>{
       const st=test.answers[i]!=null?(test.marked[i]?"ansmark":"ans"):test.marked[i]?"mark":test.visited[i]?"notans":"notvisited";
       return '<button data-act="jump" data-i="'+i+'" class="'+(i===test.cur?"cur ":"")+st+'">'+(i+1)+"</button>";}).join("")+
-    '</div><div class="palette-legend"><span><i class="lg-ans"></i>Answered</span><span><i class="lg-mark"></i>Marked</span><span><i class="lg-cur"></i>Current</span></div></div>';
+    '</div><div class="palette-legend"><span><i class="lg-ans"></i>Answered</span><span><i class="lg-notans"></i>Not Answered</span><span><i class="lg-notvisited"></i>Not Visited</span><span><i class="lg-mark"></i>Marked</span><span><i class="lg-ansmark"></i>Answered + Marked</span><span><i class="lg-cur"></i>Current</span></div></div>';
   clearInterval(timerInt);
   const tick=()=>{
     const left=Math.round((test.endsAt-Date.now())/1000);
@@ -967,6 +1003,7 @@ document.addEventListener("click",async e=>{
   try{
     if(act==="modal-bg"&&e.target===el)closeModal();
     else if(act==="close-modal")closeModal();
+    else if(act==="theme"){setTheme(el.dataset.t);render();toast(el.dataset.t==="dark"?"Dark mode on":"Light mode on");}
     else if(act==="nav"){view={name:el.dataset.v};render();}
     else if(act==="logout"){if(await confirmBox("Sign out?","You will need to sign in again to use the app.","Sign Out"))signOut();}
     else if(act==="install"&&deferredInstall){deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;render();}
