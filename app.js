@@ -563,14 +563,15 @@ function testsHeading(tests,mock){
 function difficultyLabel(d){return {easy:L("आसान","Easy","Easy"),medium:L("मध्यम","Medium","Medium"),hard:L("कठिन","Hard","Hard")}[d]||d;}
 
 /* ---------------- organisation (v5.9): eras, order, breadcrumbs ----------------
-   History chapters stay in book order (01..31) and are grouped by era so
+   History chapters stay in book order (01..34) and are grouped by era so
    the library reads like the book: Ancient -> Medieval -> Modern -> World.
    Counts are always computed from the real tests/questions shown. */
 const HISTORY_ERAS=[
  {key:"ancient",from:1,to:13,hi:"प्राचीन भारत",en:"Ancient India",subHi:"प्रागैतिहासिक काल से गुप्त काल और मंदिर स्थापत्य तक",subEn:"Prehistoric period to Gupta age & temple architecture"},
  {key:"medieval",from:14,to:20,hi:"मध्यकालीन भारत",en:"Medieval India",subHi:"भक्ति आंदोलन से मराठा साम्राज्य तक",subEn:"Bhakti movement to the Maratha Empire"},
  {key:"modern",from:21,to:29,hi:"आधुनिक भारत",en:"Modern India",subHi:"यूरोपीय कंपनियों से नेहरू काल तक",subEn:"European companies to the Nehru period"},
- {key:"world",from:30,to:31,hi:"विश्व इतिहास व पुस्तकें",en:"World History & Books",subHi:"विश्व इतिहास, पुस्तकें एवं लेखक",subEn:"World history, books and authors"}
+ {key:"world",from:30,to:31,hi:"विश्व इतिहास व पुस्तकें",en:"World History & Books",subHi:"विश्व इतिहास, पुस्तकें एवं लेखक",subEn:"World history, books and authors"},
+ {key:"special",from:32,to:34,hi:"विशेष अध्याय",en:"Special Chapters",subHi:"बिहार विशेष, गवर्नर-जनरल/अधिनियम, कला-संस्कृति",subEn:"Bihar special, Governor-General/Acts, Art & Culture"}
 ];
 const eraLabel=e=>L(e.hi,e.en,e.hi+" ("+e.en+")");
 const eraSub=e=>L(e.subHi,e.subEn,e.subHi);
@@ -1146,7 +1147,7 @@ function renderAuth(msg,ok){
   "<div><h1>"+esc(CFG.APP_NAME||"Mock View")+"</h1>"+
   '<div class="tag">'+esc(t("tagline"))+"</div></div></div>"+
    '<div class="auth-points">'+
-  '<div>'+ic("target")+'<div><b>'+L("SSC, Railway, Banking और भी","SSC, Railway, Banking & more","SSC, Railway, Banking और भी")+'</b><span>'+L("नींव इतिहास के 31 अध्याय परीक्षण और सभी सरकारी परीक्षा श्रेणियाँ","Foundation History chapter tests & all government exam categories","Foundation History के 31 chapter tests और सभी सरकारी exam categories")+'</span></div></div>'+
+  '<div>'+ic("target")+'<div><b>'+L("SSC, Railway, Banking और भी","SSC, Railway, Banking & more","SSC, Railway, Banking और भी")+'</b><span>'+L("नींव इतिहास के 34 अध्याय परीक्षण और सभी सरकारी परीक्षा श्रेणियाँ","Foundation History chapter tests & all government exam categories","Foundation History के 34 chapter tests और सभी सरकारी exam categories")+'</span></div></div>'+
   '<div>'+ic("layers")+'<div><b>'+L("नींव सबसे पहले","Foundation First","Foundation सबसे पहले")+'</b><span>'+L("गणित, तर्कशक्ति, अंग्रेज़ी, सामान्य ज्ञान, हिन्दी — मूल बातों से शुरुआत","Maths, Reasoning, English, GK, Hindi — start with the basics","Maths, Reasoning, English, GK, Hindi — basics से शुरुआत")+'</span></div></div>'+
   '<div>'+ic("chart")+'<div><b>'+L("परिणाम विश्लेषण","Result Analysis","परिणाम Analysis")+'</b><span>'+L("सटीकता, गलतियों की कॉपी, पिछला रिकॉर्ड","Accuracy, Mistake Notebook, history","Accuracy, गलतियों की Copy, history")+'</span></div></div></div></div>'+
   '<div class="auth-main"><div class="auth-card"><h2>'+(authMode==="in"?L("फिर से स्वागत है","Welcome back","फिर से स्वागत है"):authMode==="up"?L("अपना खाता बनाएँ","Create your account","अपना खाता बनाएँ"):L("पासवर्ड फिर से बनाएँ","Reset password","पासवर्ड फिर से बनाएँ"))+"</h2>"+
@@ -1636,7 +1637,7 @@ function topicHTML(id){
   const pubN=publishedQuestionsOf(id).length;
   const meta=SUBJECT_META[tp.name]||{icon:"book",cls:"sb-gk"};
   const parent=s&&s.parent_id?sectionById(s.parent_id):null;
-  /* Chapters inside this subject (History: 31 chapters by topic tag),
+  /* Chapters inside this subject (History: 34 chapters by topic tag),
      in book order, with honest per-chapter counts. */
   const chapters=[];
   const byTag=new Map();
