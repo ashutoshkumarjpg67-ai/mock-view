@@ -1880,3 +1880,15 @@ select#tsMode{white-space:normal;text-overflow:clip}
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .foundation-card{overflow:hidden}
 .palette-drawer{scroll-margin-top:76px}
+
+/* ===== v5.8 chapter names always visible (Ashutosh 27 Dec) ===== */
+/* Test/chapter titles must never truncate to just "History 02 — …":
+   allow the full chapter name (सिंधु घाटी सभ्यता, वैदिक काल…) to wrap. */
+.attempt-main b{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;overflow-wrap:break-word}
+.attempt-main span{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.4}
+.testbar-title{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3;overflow-wrap:break-word}
+.testbar-sub{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
+.hero-feat{white-space:normal;overflow-wrap:break-word;line-height:1.45}
+.admit-row b{white-space:normal;overflow-wrap:break-word;text-align:right}
+.resume-main span{white-space:normal;overflow-wrap:break-word;line-height:1.4}
+.result-exam{white-space:normal;overflow-wrap:break-word;line-height:1.45}
