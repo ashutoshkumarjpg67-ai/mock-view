@@ -894,7 +894,7 @@ function shell(inner,nav){
     '<button class="iconbtn light" data-act="logout" title="'+t("signOut")+'">'+ic("logout")+"</button></div></aside>"+
     '<div class="topbar"><div class="topbar-in"><img src="icon.svg" alt="">'+
     '<div class="topbar-t"><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
-    '<div class="s">'+(CLOUD?t("tagline"):t("localMode")+" • "+L("परीक्षण जल्द आ रहे हैं","Tests coming soon","Tests जल्द आ रहे हैं"))+"</div></div>"+
+    '<div class="s">'+(CLOUD?t("tagline"):t("localMode")+" • "+(readyPublishedTests().length?readyPublishedTests().length+" "+L("परीक्षण तैयार हैं","tests ready","tests तैयार हैं"):L("परीक्षण जल्द आ रहे हैं","Tests coming soon","Tests जल्द आ रहे हैं")))+"</div></div>"+
     '<div class="sp"></div>'+
     (admin?'<button class="iconbtn" data-act="nav" data-v="admin" title="'+t("adminPanel")+'">'+ic("settings")+(openReps?'<i class="dot"></i>':"")+"</button>":"")+
     (deferredInstall?'<button class="iconbtn" data-act="install" title="'+t("installApp")+'">'+ic("download")+"</button>":"")+
@@ -1191,15 +1191,15 @@ function sectionHTML(id){
   }
   h+='<div class="sec-head"><h2>'+L("विषय","Subjects","विषय")+'</h2><div class="sp"></div>'+
      (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-topic" data-id="'+id+'">'+ic("plus")+" "+L("विषय जोड़ें","Add Subject","Add Subject")+"</button>":"")+"</div>";
-  h+=topics.length?'<div class="topic-grid">'+topics.map((t,i)=>{
-      const n=questionsOf(t.id).length;
-      const pubN=publishedQuestionsOf(t.id).length;
-      const tMeta=SUBJECT_META[t.name]||{icon:"layers",cls:"sb-gk"};
-      return '<div class="topic-card '+tMeta.cls+'" style="--i:'+i+'"><button class="topic-main" data-act="open-topic" data-id="'+t.id+'">'+
-        '<span class="subject-ic">'+ic(tMeta.icon)+'</span><span class="topic-text"><b>'+esc(subjectLabel(t.name))+"</b><span>"+
+  h+=topics.length?'<div class="topic-grid">'+topics.map((tp,i)=>{
+      const n=questionsOf(tp.id).length;
+      const pubN=publishedQuestionsOf(tp.id).length;
+      const tMeta=SUBJECT_META[tp.name]||{icon:"layers",cls:"sb-gk"};
+      return '<div class="topic-card '+tMeta.cls+'" style="--i:'+i+'"><button class="topic-main" data-act="open-topic" data-id="'+tp.id+'">'+
+        '<span class="subject-ic">'+ic(tMeta.icon)+'</span><span class="topic-text"><b>'+esc(subjectLabel(tp.name))+"</b><span>"+
         (isAdmin()&&n!==pubN?pubN+" "+L("प्रकाशित","published","published")+" / "+n+" "+L("कुल","total","total"):n+" "+t("questions"))+'</span></span></button>'+
-        '<div class="topic-actions">'+(pubN||(isAdmin()&&n)?'<button class="btn btn-primary sm" data-act="start-setup" data-id="'+id+'" data-topic="'+t.id+'">'+ic("play")+" "+L("परीक्षण","Test","Test")+'</button>':"")+
-        (isAdmin()?'<button class="btn btn-danger sm" data-act="del-topic" data-id="'+t.id+'">'+t("del")+'</button>':"")+"</div></div>";
+        '<div class="topic-actions">'+(pubN||(isAdmin()&&n)?'<button class="btn btn-primary sm" data-act="start-setup" data-id="'+id+'" data-topic="'+tp.id+'">'+ic("play")+" "+L("परीक्षण","Test","Test")+'</button>':"")+
+        (isAdmin()?'<button class="btn btn-danger sm" data-act="del-topic" data-id="'+tp.id+'">'+t("del")+'</button>':"")+"</div></div>";
     }).join("")+"</div>"
     :'<div class="empty">'+emptyArt("layers")+'<b>'+L("अभी कोई परीक्षण नहीं है","No tests yet","अभी कोई test नहीं है")+'</b><span>'+(isAdmin()?L("इस परीक्षा को शुरू करने के लिए विषय/अध्याय और सवाल जोड़िए।","Add subjects/chapters and questions to start this exam.","इस exam को शुरू करने के लिए subjects/chapters और questions जोड़िए।"):L("इस परीक्षा की सामग्री जल्द आ रही है।","Content for this exam is coming soon.","इस exam का content जल्द आ रहा है।"))+'</span></div>';
   if(isAdmin()&&s.kind!=="foundation")
@@ -1207,16 +1207,16 @@ function sectionHTML(id){
   return h;
 }
 function topicHTML(id){
-  const t=topicById(id);if(!t){view={name:"home"};return homeHTML();}
-  const s=sectionById(t.section_id);
+  const tp=topicById(id);if(!tp){view={name:"home"};return homeHTML();}
+  const s=sectionById(tp.section_id);
   const qs=questionsOf(id);
   const pubN=publishedQuestionsOf(id).length;
-  const meta=SUBJECT_META[t.name]||{icon:"book",cls:"sb-gk"};
-  let h='<button class="back" data-act="open-section" data-id="'+t.section_id+'">'+ic("chevL")+" "+esc(s?s.name:t("back"))+"</button>"+
-    '<div class="topic-hero '+meta.cls+'"><span class="subject-ic lg">'+ic(meta.icon)+'</span><div><h2>'+esc(subjectLabel(t.name))+"</h2>"+
+  const meta=SUBJECT_META[tp.name]||{icon:"book",cls:"sb-gk"};
+  let h='<button class="back" data-act="open-section" data-id="'+tp.section_id+'">'+ic("chevL")+" "+esc(s?s.name:t("back"))+"</button>"+
+    '<div class="topic-hero '+meta.cls+'"><span class="subject-ic lg">'+ic(meta.icon)+'</span><div><h2>'+esc(subjectLabel(tp.name))+"</h2>"+
     '<p>'+esc(s?s.name:"")+" • "+(isAdmin()?pubN+" "+L("प्रकाशित","published","published")+" / "+qs.length+" "+L("कुल","total","total"):qs.length+" "+t("questions"))+'</p></div></div>';
   if(pubN||(isAdmin()&&qs.length))
-    h+='<button class="btn btn-accent block" style="margin-top:16px" data-act="start-setup" data-id="'+t.section_id+'" data-topic="'+id+'">'+ic("play")+" "+L("मॉक परीक्षण शुरू करें","Start Mock Test","Start Mock Test")+'</button>';
+    h+='<button class="btn btn-accent block" style="margin-top:16px" data-act="start-setup" data-id="'+tp.section_id+'" data-topic="'+id+'">'+ic("play")+" "+L("मॉक परीक्षण शुरू करें","Start Mock Test","Start Mock Test")+'</button>';
   if(isAdmin())
     h+='<div class="row" style="margin-top:12px"><button class="btn btn-ghost" style="flex:1" data-act="add-question" data-id="'+id+'">'+ic("plus")+" "+L("सवाल जोड़ें","Add Question","Add Question")+'</button>'+
        '<button class="btn btn-ghost" style="flex:1" data-act="import" data-id="'+id+'">'+ic("download")+" "+L("एक साथ आयात","Bulk Import","Bulk Import")+'</button></div>';
@@ -1602,7 +1602,7 @@ function renderTest(){
   const disp=qDisplay(q,lang);
   const answered=Object.keys(test.answers).length;
   const markedCnt=Object.values(test.marked).filter(Boolean).length;
-  const notAnsCnt=Object.keys(test.visited).filter(i=>test.answers[i]==null).length;
+  const notAnsCnt=n-answered;
   const bm=mine.bookmarks.includes(q.id);
   const langTag=lang==="hi"?"हिं":lang==="en"?"EN":"Bi";
   $("#app").innerHTML='<div class="testbar"><div class="testbar-in">'+
@@ -1633,9 +1633,9 @@ function renderTest(){
       ?'<div class="exp"><b>'+t("explanation")+':</b> '+esc(disp.explanation||disp.secondaryExplanation)+
         (disp.explanation&&disp.secondaryExplanation?'<div class="exp-hi">'+esc(disp.secondaryExplanation)+"</div>":"")+"</div>":"")+
     '<div class="mark-row"><button class="mark-check'+(test.marked[test.cur]?" on":"")+'" data-act="mark" aria-pressed="'+!!test.marked[test.cur]+'"><span class="box">'+(test.marked[test.cur]?ic("check"):"")+'</span> '+L("बाद में देखने के लिए चिह्नित करें","Mark for Review","Mark for Review")+'</button>'+
-    '<button class="btn btn-ghost sm" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>"+L("उत्तर हटाएँ","Clear Response","Clear Response")+"</button></div></div>'+
+    '<button class="btn btn-ghost sm" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>'+L("उत्तर हटाएँ","Clear Response","Clear Response")+'</button></div></div>'+
     '<div class="test-actions"><button class="btn btn-ghost" data-act="prev" '+(test.cur===0?"disabled":"")+'>'+ic("chevL")+" "+L("पिछला","Previous","Previous")+'</button>'+
-    '<button class="btn btn-clear" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>"+L("हटाएँ","Clear","Clear")+"</button>'+
+    '<button class="btn btn-clear" data-act="clear" '+(test.answers[test.cur]==null||test.checked[test.cur]?"disabled":"")+'>'+L("हटाएँ","Clear","Clear")+'</button>'+
     (test.cur<n-1?'<button class="btn btn-primary" data-act="next">'+L("अगला","Next","Next")+" "+ic("chevR")+'</button>' 
                  :'<button class="btn btn-accent" data-act="submit">'+ic("check")+" "+L("जमा करें","Submit","Submit")+'</button>')+"</div>"+
     (test.cur<n-1?'<button class="btn btn-accent block" style="margin-top:12px" data-act="submit">'+ic("check")+" "+L("परीक्षण जमा करें","Submit Test","Submit Test")+'</button>':"")+
@@ -2113,9 +2113,9 @@ document.addEventListener("click",async e=>{
       const name=el.dataset.name;
       const ts=content.topics.filter(t=>t.name===name);
       modal("<h3>"+esc(name)+"</h3><p class='muted small'>"+L("अभ्यास के लिए परीक्षा चुनिए: ","Choose an exam to practice ","Practice के लिए exam चुनिए: ")+esc(name)+".</p><div class='list' style='margin-top:14px'>"+
-        ts.map(t=>{const sec=sectionById(t.section_id);const n=questionsOf(t.id).length;
+        ts.map(tp=>{const sec=sectionById(tp.section_id);const n=questionsOf(tp.id).length;
           const meta=sec?sectionMeta(sec):{icon:"book",cls:"ex-book"};
-          return '<button class="list-item" data-act="open-topic" data-id="'+t.id+'"><span class="exam-ic sm '+meta.cls+'">'+ic(meta.icon)+'</span><span class="attempt-main"><b>'+esc(sec?sec.name:"")+"</b><span>"+n+" "+t("questions")+"</span></span>"+ic("chevR")+"</button>";}).join("")+"</div>");
+          return '<button class="list-item" data-act="open-topic" data-id="'+tp.id+'"><span class="exam-ic sm '+meta.cls+'">'+ic(meta.icon)+'</span><span class="attempt-main"><b>'+esc(sec?sec.name:"")+"</b><span>"+n+" "+t("questions")+"</span></span>"+ic("chevR")+"</button>";}).join("")+"</div>");
     }
     else if(act==="open-category"){view={name:"category",id};render();}
     else if(act==="open-section"){view={name:"section",id};render();}
@@ -2300,7 +2300,7 @@ document.addEventListener("input",e=>{
       hits.push({label:t.name,sub:sec?sec.name:"",act:"open-topic",id:t.id,icon:ic((SUBJECT_META[t.name]||{}).icon||"book")});}
     const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.label.toLowerCase()+"|"+h.sub.toLowerCase();
       if(seenHit.has(k))return false;seenHit.add(k);return true;}).sort((a,b)=>(a.rank||1)-(b.rank||1));
-    box.innerHTML='<div class="search-results"><div class="sec-head" style="margin:14px 0 4px"><h2>'+t("searchResults")+'</h2></div>'+(uniq.length?uniq.slice(0,8).map(h=>
+    box.innerHTML='<div class="search-results"><div class="sec-head" style="margin:14px 0 4px"><h2>'+t("searchResults")+'</h2></div>'+(uniq.length?uniq.slice(0,20).map(h=>
       '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
       :'<div class="empty" style="padding:18px"><b>'+t("noResult")+'</b><span>'+L("नींव, SSC, Railway या गणित लिखकर देखिए।","Try Foundation, SSC, Railway or Maths.","Foundation, SSC, Railway या Maths लिखकर देखिए।")+'</span></div>')+"</div>";
     return;
