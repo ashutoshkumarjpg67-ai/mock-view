@@ -289,7 +289,7 @@ function computeMistakes(attempts,visibleQs){
   items.sort((a,b)=>(Date.parse(b.date||0)||0)-(Date.parse(a.date||0)||0));
   return items;
 }
-if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance};}
+if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance,attemptWrongQuestions};}
 
 /* ---------------- local storage (IndexedDB) ---------------- */
 const idb={
@@ -1435,6 +1435,22 @@ function bookmarksHTML(){
 function wrongQuestions(){
   return computeMistakes(mine.attempts,visibleQuestions()).map(m=>m.question);
 }
+/* Retry Incorrect is scoped to ONE attempt: only the questions answered
+   wrong in that attempt (skipped do not count), in attempt order,
+   de-duplicated. Returns [] when the attempt has no resolvable wrong
+   questions so the caller can fall back to the cumulative notebook. */
+function attemptWrongQuestions(attempt,visibleQs){
+  const qMap=new Map((visibleQs||[]).map(q=>[q.id,q]));
+  const seen=new Set(),out=[];
+  for(const r of (attempt&&attempt.review)||[]){
+    if(!r||!r.questionId||r.picked==null||r.picked<0||r.picked===r.answer)continue;
+    if(seen.has(r.questionId))continue;
+    seen.add(r.questionId);
+    const q=qMap.get(r.questionId);
+    if(q)out.push(q);
+  }
+  return out;
+}
 function mistakesHTML(){
   const items=computeMistakes(mine.attempts,visibleQuestions());
   let h='<div class="page-head"><span class="page-ic">'+ic("note")+'</span><div><h2>'+t("mistakesCopy")+'</h2><p>'+L("गलत हुए सवाल यहाँ जमा होते हैं — दोहराव में सही करने पर वे अपने-आप हट जाएँगे।","Wrong questions collect here — answer them right in revision and they clear automatically.","गलत हुए सवाल यहाँ जमा होते हैं — revision में सही करने पर वे अपने-आप clear हो जाएँगे।")+'</p></div></div>';
@@ -1579,7 +1595,7 @@ function resultHTML(a){
       :'<p class="muted small" style="margin-top:8px">'+L("इस प्रयास का विवरण उपलब्ध नहीं है।","No review data for this attempt.","इस attempt का review data उपलब्ध नहीं है।")+'</p>')+"</div>"+
     '<div class="row" style="margin-top:16px">'+
     '<button class="btn btn-ghost btn-lg" style="flex:1" data-act="nav" data-v="exams">'+L("दूसरा परीक्षण दें","Try Another Test","Try Another Test")+'</button>'+
-    (a.wrong?'<button class="btn btn-accent btn-lg" style="flex:1" data-act="start-wrong">'+ic("note")+" "+L("गलत सवाल फिर अभ्यास करें","Retry Incorrect","Retry Incorrect")+'</button>':"")+"</div>"+
+    (a.wrong?'<button class="btn btn-accent btn-lg" style="flex:1" data-act="start-wrong-attempt" data-id="'+esc(a.id||"")+'">'+ic("note")+" "+L("गलत सवाल फिर अभ्यास करें","Retry Incorrect","Retry Incorrect")+'</button>':"")+"</div>"+
     "<div class='sec-head'><h2>"+L("विस्तृत हल","Detailed Solutions","विस्तृत हल")+"</h2></div>"+
     '<div class="chips-row" style="padding:2px 2px 6px">'+
     [["all",t("all")+" ("+indexedRev.length+")"],["wrong",t("wrong")+" ("+a.wrong+")"],["correct",t("correct")+" ("+a.correct+")"],["skipped",t("skipped")+" ("+a.skipped+")"],["bookmarked",t("bookmarks")+" ("+indexedRev.filter(r=>r.questionId&&mine.bookmarks.includes(r.questionId)).length+")"]].map(([k,lb])=>
@@ -1613,7 +1629,7 @@ function startSetup(sectionId,topicId,custom,mockTest){
   }else if(custom){
     pool=custom.questions;sectionName=custom.sectionName;topicName=custom.topicName;
     testType=custom.testType||"custom";
-    defCount=Math.min(25,pool.length);defMins=defCount;
+    defCount=custom.defCount?Math.min(pool.length,Math.max(1,custom.defCount)):Math.min(25,pool.length);defMins=defCount;
   }else{
     const s=sectionById(sectionId);
     pool=topicId?publishedQuestionsOf(topicId):topicsOf(sectionId).flatMap(t=>publishedQuestionsOf(t.id));
@@ -1658,7 +1674,7 @@ function startSetup(sectionId,topicId,custom,mockTest){
     const mins=lockedConfig&&mode==="exam"?defMins:Math.min(300,Math.max(1,parseInt($("#tsMins").value)||defMins));
     const neg=lockedConfig&&mode==="exam"?defNeg:(parseFloat($("#tsNeg").value)||0);
     const mpq=lockedConfig&&mode==="exam"?defMpq:(parseFloat($("#tsMpq").value)||1);
-    const pickedQs=lockedConfig&&Array.isArray(mockTest.question_ids)&&mockTest.question_ids.length
+    const pickedQs=(lockedConfig&&Array.isArray(mockTest.question_ids)&&mockTest.question_ids.length)||(custom&&custom.preserveOrder)
       ? pool.slice(0,count)
       : shuffle(pool).slice(0,count);
     const btn=$("#tsGo");btn.disabled=true;btn.innerHTML='<span class="spinner"></span> '+L("शुरू हो रहा है…","Starting…","Starting…");
@@ -1760,7 +1776,7 @@ function renderTest(){
                  :'<button class="btn btn-accent" data-act="submit">'+ic("check")+" "+L("जमा करें","Submit","Submit")+'</button>')+"</div>"+
     (test.cur<n-1?'<button class="btn btn-accent block" style="margin-top:12px" data-act="submit">'+ic("check")+" "+L("परीक्षण जमा करें","Submit Test","Submit Test")+'</button>':"")+
     '<button class="btn btn-ghost block palette-toggle" data-act="palette-toggle" aria-expanded="'+paletteOpen+'">'+ic("list")+" "+L("सवालों की सूची","Question Palette","Question Palette")+" ("+answered+"/"+n+")</button>"+
-    '<div class="palette-drawer'+(paletteOpen?" open":"")+'"><div class="sec-head"><h2>'+L("सवालों की सूची","Question Palette","Question Palette")+'</h2><div class="sp"></div><span class="chip">'+answered+" "+L("उत्तर","Ans","Ans")+" • "+notAnsCnt+" "+L("बाकी","Left","Left")+" • "+markedCnt+" "+L("चिह्नित","Marked","Marked")+'</span></div><div class="palette">'+
+    '<div class="palette-drawer'+(paletteOpen?" open":"")+'" id="paletteDrawer"><div class="sec-head"><h2>'+L("सवालों की सूची","Question Palette","Question Palette")+'</h2><div class="sp"></div><span class="chip">'+answered+" "+L("उत्तर","Ans","Ans")+" • "+notAnsCnt+" "+L("बाकी","Left","Left")+" • "+markedCnt+" "+L("चिह्नित","Marked","Marked")+'</span></div><div class="palette">'+
     test.questions.map((_,i)=>{
       const st=test.answers[i]!=null?(test.marked[i]?"ansmark":"ans"):test.marked[i]?"mark":test.visited[i]?"notans":"notvisited";
       const stLabel={ans:"Answered",notans:"Not answered",notvisited:"Not visited",mark:"Marked for review",ansmark:"Answered and marked"}[st];
@@ -2234,7 +2250,9 @@ document.addEventListener("click",async e=>{
     }
     else if(act==="review-filter"){reviewFilter=el.dataset.f||"all";render();}
     else if(act==="history-filter"){historyExamFilter=el.dataset.f||"all";render();}
-    else if(act==="palette-toggle"){paletteOpen=!paletteOpen;renderTest();}
+    else if(act==="palette-toggle"){paletteOpen=!paletteOpen;renderTest();
+      if(paletteOpen)requestAnimationFrame(()=>{const d=document.getElementById("paletteDrawer");
+        if(d)d.scrollIntoView({behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth",block:"start"});});}
     else if(act==="practice-filter"){practiceTypeFilter=el.dataset.f||"all";render();}
     else if(act==="admin-tab"){adminTab=el.dataset.tab||"overview";adminPage=1;render();}
     else if(act==="admin-page"){adminPage=Math.max(1,parseInt(el.dataset.p)||1);render();}
@@ -2271,6 +2289,15 @@ document.addEventListener("click",async e=>{
     else if(act==="start-wrong"){const wq=wrongQuestions();
       if(wq.length)startSetup(null,null,{questions:wq,sectionName:L("दोहराव","Revision","Revision"),topicName:t("mistakesCopy"),testType:"topic"});
       else{view={name:"mistakes"};render();}}
+    else if(act==="start-wrong-attempt"){
+      const att=mine.attempts.find(x=>x.id===id)||(view.name==="result"?view.attempt:null);
+      const wq=attemptWrongQuestions(att,visibleQuestions());
+      if(wq.length)startSetup(null,null,{questions:wq,sectionName:att.section_name||L("दोहराव","Revision","Revision"),
+        topicName:L("गलत सवाल फिर अभ्यास करें","Retry Incorrect","Retry Incorrect")+(att.topic_name?" — "+att.topic_name:""),
+        testType:"topic",defCount:wq.length,preserveOrder:true});
+      else{const all=wrongQuestions();
+        if(all.length)startSetup(null,null,{questions:all,sectionName:L("दोहराव","Revision","Revision"),topicName:t("mistakesCopy"),testType:"topic"});
+        else{view={name:"mistakes"};render();}}}
     else if(act==="pick"){if(test.checked[test.cur])return;test.answers[test.cur]=parseInt(el.dataset.i);persistTest();renderTest();}
     else if(act==="next"){bankTime();test.cur++;persistTest();renderTest();}
     else if(act==="prev"){bankTime();test.cur--;persistTest();renderTest();}
