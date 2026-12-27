@@ -344,7 +344,71 @@ function activeElapsedSec(t){
   if(t.startedAt)return Math.max(0,Math.round((Date.now()-t.startedAt)/1000));
   return 0;
 }
-if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,attemptAccuracy,attemptScore,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance,attemptWrongQuestions,testDisplayTitle,attemptMatchesTest,sortChapterOrder,qty,validateAdmitConfig,activeElapsedSec};}
+function validateReportReason(raw){
+  const reason=String(raw||"").replace(/\s+/g," ").trim();
+  if(reason.length<5){
+    return {ok:false,error:L("कृपया कम से कम 5 अक्षरों में समस्या लिखिए।","Please describe the issue in at least 5 characters.","कृपया कम से कम 5 अक्षरों में समस्या लिखिए।")};
+  }
+  if(reason.length>500){
+    return {ok:false,error:L("शिकायत 500 अक्षरों से कम होनी चाहिए।","Report description must be 500 characters or less.","Report 500 characters से कम होनी चाहिए।")};
+  }
+  return {ok:true,reason};
+}
+function hasOpenDuplicateReport(reports,questionId,userEmail){
+  if(!questionId)return false;
+  const em=String(userEmail||"").trim().toLowerCase();
+  return (reports||[]).some(r=>r&&r.question_id===questionId&&(r.status||"open")==="open"&&(!em||String(r.by||"").trim().toLowerCase()===em));
+}
+const SEARCH_ALIASES=[
+  ["history","इतिहास","itihas","itihaas"],
+  ["ancient","प्राचीन","prachin"],
+  ["medieval","मध्यकालीन","madhyakalin"],
+  ["modern","आधुनिक","adhunik"],
+  ["world","विश्व","vishwa"],
+  ["foundation","नींव","neev","basic","basics"],
+  ["maths","math","mathematics","गणित","ganit"],
+  ["reasoning","तर्कशक्ति","रीजनिंग","tarkshakti"],
+  ["english","अंग्रेज़ी","अंग्रेजी","angrezi","angreji"],
+  ["general studies","gk","gs","सामान्य अध्ययन","सामान्य ज्ञान","samanya gyan"],
+  ["hindi","हिन्दी","हिंदी"],
+  ["railway","रेलवे","rail","ntpc","group d"],
+  ["banking","bank","बैंकिंग","बैंक","ibps","sbi"],
+  ["defence","defense","रक्षा","nda","cds","afcat"],
+  ["police","पुलिस","daroga","si","constable"],
+  ["teaching","शिक्षण","शिक्षक","ctet","tet"],
+  ["indus","सिंधु","हड़प्पा","harappa","sindhu"],
+  ["vedic","वैदिक","vaidik"],
+  ["maurya","mauryan","मौर्य"],
+  ["gupta","गुप्त"],
+  ["mughal","मुगल","मुग़ल"],
+  ["gandhi","गांधी","गाँधी"],
+  ["buddha","buddhism","बौद्ध","बौध"],
+  ["jain","jainism","जैन"],
+  ["sultanate","दिल्ली सल्तनत","सल्तनत"],
+  ["maratha","मराठा"],
+  ["revolt","1857","क्रांति"]
+];
+function expandSearchTerms(query){
+  const norm=normalizeText(query);
+  if(!norm)return [];
+  const terms=new Set([norm]);
+  for(const group of SEARCH_ALIASES){
+    const normGroup=group.map(normalizeText);
+    if(normGroup.some(a=>a===norm||a.includes(norm)||norm.includes(a))){
+      for(const a of normGroup)terms.add(a);
+    }
+  }
+  return [...terms];
+}
+function matchesSearch(haystack,query){
+  const normQ=normalizeText(query);
+  if(!normQ)return true;
+  const normH=normalizeText(haystack);
+  if(normH.includes(normQ))return true;
+  const terms=expandSearchTerms(normQ);
+  return terms.some(t=>t&&normH.includes(t));
+}
+if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,attemptAccuracy,attemptScore,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance,attemptWrongQuestions,testDisplayTitle,attemptMatchesTest,sortChapterOrder,qty,validateAdmitConfig,activeElapsedSec,validateReportReason,hasOpenDuplicateReport,expandSearchTerms,matchesSearch};}
 
 /* ---------------- local storage (IndexedDB) ---------------- */
 const idb={
@@ -371,7 +435,8 @@ let mine={attempts:[],bookmarks:[]};   // bookmarks: question ids
 let adminData={reports:[],auditLogs:[],allAttempts:[]};
 let view={name:"home"};
 let test=null, timerInt=null, deferredInstall=null, resumeSnap=null, topicQShown=50;
-let reviewFilter="all", adminTab="overview", adminStatusFilter="all", historyExamFilter="all", practiceTypeFilter="all", practiceSearch="", practiceSort="chapter", practiceAttemptFilter="all", practiceEraFilter="all", sectionEraFilter="all", sectionSearch="", topicChapterFilter="all", adminSearch="", adminPage=1, paletteOpen=false;
+let reviewFilter="all", adminTab="overview", adminStatusFilter="all", historyExamFilter="all", practiceTypeFilter="all", practiceSearch="", practiceSort="chapter", practiceAttemptFilter="all", practiceEraFilter="all", sectionEraFilter="all", sectionSearch="", topicChapterFilter="all", topicSearch="", adminSearch="", adminPage=1, paletteOpen=false;
+let revealedQs=new Set(), myOpenReports=new Set(), homeSearchAll=false, examSearchAll=false;
 const isAdmin=()=>!!me&&me.email.toLowerCase()===ADMIN_EMAIL;
 const $=s=>document.querySelector(s);
 const sectionById=id=>content.sections.find(s=>s.id===id);
@@ -983,6 +1048,7 @@ const PATHS={
  award:'<circle cx="12" cy="9" r="6"/><path d="m8.5 14-2 7 5.5-3 5.5 3-2-7"/>',
  flag:'<path d="M5 21V4"/><path d="M5 4.5c4-2 7 2 12 0v8c-5 2-8-2-12 0"/>',
  eye:'<path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',
+ eyeOff:'<path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5"/><path d="M9.9 5.2A9.8 9.8 0 0 1 12 5c6 0 9.5 7 9.5 7a16.4 16.4 0 0 1-3.2 4.3"/><path d="M6.2 6.2A16.5 16.5 0 0 0 2.5 12s3.5 7 9.5 7a9.7 9.7 0 0 0 4.2-.9"/>',
  user:'<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5c1.4-3.4 4.2-5 7.5-5s6.1 1.6 7.5 5"/>',
  mail:'<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="m4 7 8 6 8-6"/>',
  moon:'<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>',
@@ -1044,7 +1110,7 @@ const prettyName=()=>{
   if(saved)return saved.length>24?saved.slice(0,24)+"…":saved;
   if(me&&me.email.toLowerCase()===ADMIN_EMAIL)return "Ashutosh";
   const p=(me.email||"").split("@")[0].replace(/[0-9]+$/,"").replace(/(jpg|jpeg|png)$/i,"").replace(/[._-]+/g," ").trim();
-  const name=p?p.split(" ").map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" "):"विद्यार्थी";
+  const name=p?p.split(" ").map(w=>w.charAt(0).toUpperCase()+w.slice(1)).join(" "):L("विद्यार्थी","Student","विद्यार्थी");
   return name.length>16?name.slice(0,16)+"…":name;};
 function countUps(root){(root||document).querySelectorAll("[data-count]").forEach(el=>{
   const target=parseFloat(el.dataset.count)||0,suf=el.dataset.suffix||"";
@@ -1071,20 +1137,22 @@ function weekStrip(){
 let authMode="in";
 const authDraft={name:"",email:""};
 function renderAuth(msg,ok){
-  document.title=CFG.APP_NAME||"Mock Test";
+  document.title=CFG.APP_NAME||"Mock View";
+  const showPassLbl=L("पासवर्ड दिखाएँ","Show password","Show password");
+  const hidePassLbl=L("पासवर्ड छिपाएँ","Hide password","Hide password");
   $("#app").innerHTML=
   '<div class="auth"><div class="auth-hero"><div class="auth-brand"><img class="logo" src="icon.svg" alt="">'+
   "<div><h1>"+esc(CFG.APP_NAME||"Mock View")+"</h1>"+
   '<div class="tag">'+esc(t("tagline"))+"</div></div></div>"+
    '<div class="auth-points">'+
-  '<div>'+ic("target")+'<div><b>'+L("SSC, Railway, Banking और भी","SSC, Railway, Banking & more","SSC, Railway, Banking और भी")+'</b><span>'+L("श्रेणियाँ तैयार हैं — परीक्षण जल्द आ रहे हैं","Categories are ready — tests are coming soon","Categories तैयार हैं — tests जल्द आ रहे हैं")+'</span></div></div>'+
+  '<div>'+ic("target")+'<div><b>'+L("SSC, Railway, Banking और भी","SSC, Railway, Banking & more","SSC, Railway, Banking और भी")+'</b><span>'+L("नींव इतिहास के 31 अध्याय परीक्षण और सभी सरकारी परीक्षा श्रेणियाँ","Foundation History chapter tests & all government exam categories","Foundation History के 31 chapter tests और सभी सरकारी exam categories")+'</span></div></div>'+
   '<div>'+ic("layers")+'<div><b>'+L("नींव सबसे पहले","Foundation First","Foundation सबसे पहले")+'</b><span>'+L("गणित, तर्कशक्ति, अंग्रेज़ी, सामान्य ज्ञान, हिन्दी — मूल बातों से शुरुआत","Maths, Reasoning, English, GK, Hindi — start with the basics","Maths, Reasoning, English, GK, Hindi — basics से शुरुआत")+'</span></div></div>'+
-  '<div>'+ic("chart")+'<div><b>'+L("परिणाम विश्लेषण","Result Analysis","परिणाम Analysis")+'</b><span>'+L("सटीकता, गलतियों की Copy, पिछला रिकॉर्ड","Accuracy, Mistake Notebook, history","Accuracy, गलतियों की Copy, history")+'</span></div></div></div></div>'+
+  '<div>'+ic("chart")+'<div><b>'+L("परिणाम विश्लेषण","Result Analysis","परिणाम Analysis")+'</b><span>'+L("सटीकता, गलतियों की कॉपी, पिछला रिकॉर्ड","Accuracy, Mistake Notebook, history","Accuracy, गलतियों की Copy, history")+'</span></div></div></div></div>'+
   '<div class="auth-main"><div class="auth-card"><h2>'+(authMode==="in"?L("फिर से स्वागत है","Welcome back","फिर से स्वागत है"):authMode==="up"?L("अपना खाता बनाएँ","Create your account","अपना खाता बनाएँ"):L("पासवर्ड फिर से बनाएँ","Reset password","पासवर्ड फिर से बनाएँ"))+"</h2>"+
   '<p class="muted small" style="margin:4px 0 0">'+(authMode==="in"?L("अपनी तैयारी जारी रखने के लिए साइन इन करें।","Sign in to continue your preparation.","अपनी तैयारी जारी रखने के लिए sign in करें।"):authMode==="up"?L("आपके परीक्षण, रिकॉर्ड और बुकमार्क के लिए एक ही खाता।","One account for your tests, history and bookmarks.","आपके tests, history और bookmarks के लिए एक ही खाता।"):L("अपना ईमेल डालिए, हम फिर से बनाने का लिंक भेजेंगे।","Enter your email and we will send a reset link.","अपना email डालिए, हम reset link भेजेंगे।"))+"</p>"+
   (authMode==="up"?'<label for="auName">'+L("पूरा नाम","Full Name","Full Name")+'</label><div class="field">'+ic("user")+'<input id="auName" type="text" autocomplete="name" placeholder="'+L("आपका पूरा नाम","Your full name","Your full name")+'" value="'+esc(authDraft.name)+'"></div>':"")+
   '<label for="auEmail">'+L("ईमेल","Email","Email")+'</label><div class="field">'+ic("mail")+'<input id="auEmail" type="email" autocomplete="email" placeholder="you@example.com" value="'+esc(authDraft.email)+'"></div>'+
-  (authMode==="reset"?"":'<label for="auPass">'+L("पासवर्ड","Password","Password")+'</label><div class="field">'+ic("shield")+'<input id="auPass" type="password" value="" readonly autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="••••••••"><button type="button" class="pass-eye" id="auEye" aria-label="Show password" aria-pressed="false">'+ic("eye")+'</button></div>')+
+  (authMode==="reset"?"":'<label for="auPass">'+L("पासवर्ड","Password","Password")+'</label><div class="field field-pass">'+ic("shield")+'<input id="auPass" type="password" value="" autocomplete="'+(authMode==="in"?"current-password":"new-password")+'" placeholder="'+L("पासवर्ड डालिए","Enter your password","Enter your password")+'"><button type="button" class="pass-eye" id="auEye" aria-label="'+esc(showPassLbl)+'" aria-pressed="false">'+ic("eye")+'</button></div>')+
   (msg?'<div role="alert" aria-live="polite" class="'+(ok?"okmsg":"err")+'">'+esc(msg)+"</div>":"")+
   '<button class="btn btn-primary block" id="auGo" style="margin-top:22px">'+(authMode==="in"?L("साइन इन करें","Sign In","Sign In"):authMode==="up"?L("खाता बनाएँ","Create Account","Create Account"):L("लिंक भेजें","Send Reset Link","Send Reset Link"))+"</button>"+
   (authMode==="in"?'<div class="auth-switch"><button id="auForgot">'+L("पासवर्ड भूल गए?","Forgot password?","Forgot password?")+'</button></div>':"")+
@@ -1092,8 +1160,17 @@ function renderAuth(msg,ok){
   '<div class="note">'+(CLOUD?L("आपका डेटा क्लाउड में सुरक्षित रहता है और सभी डिवाइस पर मिलता है।","Your data is stored securely in the cloud and synced across devices.","आपका data cloud में सुरक्षित रहता है और सभी devices पर मिलता है।"):L("स्थानीय मोड: क्लाउड तैयार होने तक आपका खाता और डेटा इसी डिवाइस पर रहता है।","Local Mode: your account and data are stored on this device until cloud setup is complete.","Local Mode: cloud तैयार होने तक आपका खाता और data इसी device पर रहता है।"))+"</div>"+
   "</div></div></div>";
   const passEl=$("#auPass");
-  if(passEl){passEl.value="";passEl.addEventListener("focus",()=>passEl.removeAttribute("readonly"),{once:true});
-    const eye=$("#auEye");if(eye)eye.onclick=()=>{passEl.removeAttribute("readonly");const show=passEl.type==="password";passEl.type=show?"text":"password";eye.setAttribute("aria-pressed",show);eye.setAttribute("aria-label",show?"Hide password":"Show password");passEl.focus();};}
+  if(passEl){
+    const eye=$("#auEye");
+    if(eye)eye.onclick=()=>{
+      const show=passEl.type==="password";
+      passEl.type=show?"text":"password";
+      eye.setAttribute("aria-pressed",String(show));
+      eye.setAttribute("aria-label",show?hidePassLbl:showPassLbl);
+      eye.innerHTML=ic(show?"eyeOff":"eye");
+      passEl.focus();
+    };
+  }
   const rememberDraft=()=>{
     const emailEl=$("#auEmail"),nameEl=$("#auName");
     if(emailEl)authDraft.email=emailEl.value;
@@ -1137,6 +1214,7 @@ async function signOut(){
   if(CLOUD)await cloud.signOut();else localStorage.removeItem("local-session");
   if(me&&me.email)authDraft.email=me.email;
   me=null;test=null;resumeSnap=null;paletteOpen=false;testLangOverride=null;authMode="in";
+  revealedQs.clear();myOpenReports.clear();
   const p=document.getElementById("auPass");if(p)p.value="";
   renderAuth();
   const p2=document.getElementById("auPass");if(p2)p2.value="";
@@ -1160,7 +1238,7 @@ function shell(inner,nav){
     ...(admin?[[t("admin"),["admin"]]]:[])];
   const initial=prettyName().charAt(0).toUpperCase();
   return '<aside class="sidebar"><div class="side-brand"><img src="icon.svg" alt=""><div><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
-    '<div class="s">by Target Academy</div></div></div>'+
+    '<div class="s">'+L("Target Academy द्वारा","by Target Academy","by Target Academy")+'</div></div></div>'+
     '<nav class="side-nav">'+sideGroups.map(([gl,keys])=>'<div class="side-group">'+esc(gl)+"</div>"+
       sideItems.filter(x=>keys.includes(x[0])).map(([n,icn,lb])=>'<button data-act="nav" data-v="'+n+'" class="'+(nav===n?"on":"")+'" aria-current="'+(nav===n)+'">'+ic(icn)+"<span>"+lb+"</span></button>").join("")).join("")+"</nav>"+
     '<div class="side-foot"><div class="avatar">'+esc(initial)+'</div><div class="side-user"><b>'+esc(prettyName())+'</b><span title="'+esc(me.email)+'">'+esc(me.email)+(admin?" • "+t("admin"):"")+"</span></div>"+
@@ -1437,7 +1515,7 @@ function practiceHTML(){
     let filtered=practiceTypeFilter==="all"?pubTests.slice():pubTests.filter(t=>t.test_type===practiceTypeFilter);
     if(practiceEraFilter!=="all")filtered=filtered.filter(t=>{const e=eraOfTest(t);return e&&e.key===practiceEraFilter;});
     if(practiceSearch)filtered=filtered.filter(t=>{const e=eraOfTest(t);
-      return normalizeText(t.title+" "+(sectionById(t.section_id)||{}).name+" "+(e?e.hi+" "+e.en:"")).includes(normalizeText(practiceSearch));});
+      return matchesSearch(t.title+" "+(sectionById(t.section_id)||{}).name+" "+(e?e.hi+" "+e.en:""),practiceSearch);});
     if(practiceAttemptFilter==="attempted")filtered=filtered.filter(t=>!!attemptStatsForTest(t));
     if(practiceAttemptFilter==="fresh")filtered=filtered.filter(t=>!attemptStatsForTest(t));
     if(practiceSort==="questions")filtered.sort((a,b)=>testQuestions(b).length-testQuestions(a).length);
@@ -1451,7 +1529,7 @@ function practiceHTML(){
       '<span class="chip chip-accent">'+countChip+"</span>")+
       eraFilterChips(pubTests,practiceEraFilter,"practice-era")+
       '<div class="chips-row" style="padding:2px 2px 10px">'+
-      [["all",t("all")+" ("+pubTests.length+")"],...Object.entries(TEST_TYPES).filter(([k])=>pubTests.some(t=>t.test_type===k))].map(([k,lb])=>
+      [["all",t("all")+" ("+pubTests.length+")"],...Object.keys(TEST_TYPES).filter(k=>pubTests.some(t=>t.test_type===k)).map(k=>[k,testTypeLabel(k)])].map(([k,lb])=>
         '<button class="filter-chip'+(practiceTypeFilter===k?" on":"")+'" data-act="practice-filter" data-f="'+k+'">'+esc(lb)+"</button>").join("")+"</div>"+
       '<div class="library-tools"><div class="searchbar">'+ic("search")+'<input id="practiceSearch" aria-label="Search tests" placeholder="'+L("अध्याय या काल खोजिए… जैसे मुगल, प्राचीन","Search chapter or era… e.g. Mughal, Ancient","Chapter या era खोजिए… जैसे मुगल, Ancient")+'" value="'+esc(practiceSearch)+'"></div>'+
       '<select id="practiceSort" aria-label="Sort tests"><option value="chapter"'+(practiceSort==="chapter"?" selected":"")+'>'+L("अध्याय क्रम","Chapter order","Chapter order")+'</option><option value="title"'+(practiceSort==="title"?" selected":"")+'>'+L("नाम","Title","Title")+'</option><option value="questions"'+(practiceSort==="questions"?" selected":"")+'>'+L("सवाल","Questions","Questions")+'</option><option value="duration"'+(practiceSort==="duration"?" selected":"")+'>'+L("समय","Duration","Duration")+'</option></select>'+
@@ -1460,7 +1538,7 @@ function practiceHTML(){
         :'<div class="slim-empty">'+ic("search")+'<span>'+L("कोई परीक्षण नहीं मिला — खोज या फ़िल्टर बदलकर देखिए।","No tests found — try another search or filter.","कोई test नहीं मिला — search या filter बदलकर देखिए।")+'</span></div>');
   }
   h+=subjectTiles();
-  h+=secHead(t("examWise"),L("Foundation सबसे पहले, फिर परीक्षा श्रेणियाँ","Foundation first, then exam categories","Foundation सबसे पहले, फिर exam categories"))+'<div class="chips-row" style="padding-top:2px">'+
+  h+=secHead(t("examWise"),L("नींव सबसे पहले, फिर परीक्षा श्रेणियाँ","Foundation first, then exam categories","Foundation सबसे पहले, फिर exam categories"))+'<div class="chips-row" style="padding-top:2px">'+
     '<button class="exam-chip ex-foundation" data-act="open-section" data-id="foundation">'+ic("layers")+t("foundation")+'</button>'+
     categories().map(c=>'<button class="exam-chip '+catMeta(c.name).cls+'" data-act="open-category" data-id="'+c.id+'">'+ic(catMeta(c.name).icon)+esc(c.name)+"</button>").join("")+"</div>";
   return h;
@@ -1523,7 +1601,7 @@ function sectionHTML(id){
     let shown=secTests;
     if(sectionEraFilter!=="all")shown=shown.filter(mt=>{const e=eraOfTest(mt);return e&&e.key===sectionEraFilter;});
     if(sectionSearch)shown=shown.filter(mt=>{const e=eraOfTest(mt);
-      return normalizeText(mt.title+" "+(e?e.hi+" "+e.en:"")).includes(normalizeText(sectionSearch));});
+      return matchesSearch(mt.title+" "+(e?e.hi+" "+e.en:""),sectionSearch);});
     const secCountChip=shown.length===secTests.length?qty(secTests.length,"परीक्षण","Test","Tests"):shown.length+" / "+qty(secTests.length,"परीक्षण","Test","Tests");
     h+=secHead(testsHeading(secTests,true),
       secTests.some(mt=>eraOfTest(mt))
@@ -1568,7 +1646,8 @@ function topicHTML(id){
   }
   chapters.sort((a,b)=>(chapterNoOf(a)??9999)-(chapterNoOf(b)??9999)||a.localeCompare(b));
   const hasChapters=chapters.length>1;
-  const qs=hasChapters&&topicChapterFilter!=="all"?(byTag.get(topicChapterFilter)||[]):allQs;
+  const chapQs=hasChapters&&topicChapterFilter!=="all"?(byTag.get(topicChapterFilter)||[]):allQs;
+  const qs=topicSearch?chapQs.filter(q=>matchesSearch((q.question||"")+" "+(q.question_hi||"")+" "+(q.topic_tag||"")+" "+((q.options||[]).join(" "))+" "+((q.options_hi||[]).join(" ")),topicSearch)):chapQs;
   let h=breadcrumb(parent
     ?[{label:t("exams"),act:"nav",v:"exams"},{label:parent.name,act:"open-category",id:parent.id},{label:s.name,act:"open-section",id:s.id},{label:subjectLabel(tp.name)}]
     :[{label:t("home"),act:"nav",v:"home"},{label:s?sectionLabel(s.name):t("exams"),act:s?"open-section":"nav",id:s?s.id:null,v:s?null:"exams"},{label:subjectLabel(tp.name)}])+
@@ -1580,9 +1659,10 @@ function topicHTML(id){
   if(isAdmin())
     h+='<div class="row" style="margin-top:12px"><button class="btn btn-ghost" style="flex:1" data-act="add-question" data-id="'+id+'">'+ic("plus")+" "+L("सवाल जोड़ें","Add Question","Add Question")+'</button>'+
        '<button class="btn btn-ghost" style="flex:1" data-act="import" data-id="'+id+'">'+ic("download")+" "+L("एक साथ आयात","Bulk Import","Bulk Import")+'</button></div>';
+  const qCountChip=topicSearch?(qs.length+" / "+qty(chapQs.length,"सवाल","Question","Questions")):qty(qs.length,"सवाल","Question","Questions");
   h+=secHead(t("questions"),
     hasChapters?L("अध्याय क्रम में — अध्याय चुनकर सिर्फ़ उसी के सवाल देखिए","In chapter order — pick a chapter to see only its questions","Chapter क्रम में — chapter चुनकर सिर्फ़ उसी के questions देखिए"):"",
-    '<span class="chip chip-accent">'+qty(qs.length,"सवाल","Question","Questions")+"</span>");
+    '<span class="chip chip-accent">'+qCountChip+"</span>");
   if(!allQs.length)
     h+='<div class="empty">'+emptyArt("note")+'<b>'+L("अभी कोई सवाल नहीं है","No questions yet","अभी कोई सवाल नहीं है")+'</b><span>'+(isAdmin()?L("सवाल एक-एक करके जोड़िए या एक साथ आयात कीजिए।","Add questions one by one or bulk import them.","सवाल एक-एक करके जोड़िए या bulk import कीजिए।"):L("सामग्री जल्द यहाँ दिखेगी।","Content will appear here soon.","Content जल्द यहाँ दिखेगा।"))+'</span></div>';
   else{
@@ -1592,34 +1672,41 @@ function topicHTML(id){
         chapters.map(tag=>'<option value="'+esc(tag)+'"'+(topicChapterFilter===tag?" selected":"")+">"+esc(tag||L("अन्य","Other","Other"))+" ("+byTag.get(tag).length+")</option>").join("")+
         "</select></div>";
     }
-    h+='<div class="searchbar" style="margin-bottom:14px">'+ic("search")+'<input id="qSearch" aria-label="Search questions" placeholder="'+L("सवाल खोजिए…","Search questions…","Search questions…")+'"></div>';
-    const shown=qs.slice(0,topicQShown);
-    if(hasChapters&&topicChapterFilter==="all"){
-      let lastTag=null,idx=0;
-      h+='<div class="list" id="qList">';
-      for(const q of shown){
-        const tag=q.topic_tag||"";
-        if(tag!==lastTag){
-          lastTag=tag;
-          const era=eraOfChapter(chapterNoOf(tag));
-          h+='<div class="era-head era-'+(era?era.key:"other")+'"><div class="era-main"><b>'+esc(tag||L("अन्य सवाल","Other questions","Other questions"))+"</b>"+
-            (era?'<span>'+esc(eraLabel(era))+"</span>":"")+'</div><span class="chip chip-accent">'+qty(byTag.get(tag).length,"सवाल","Question","Questions")+"</span></div>";
-        }
-        h+=questionItem(q,idx++);
-      }
-      h+="</div>";
+    h+='<div class="searchbar" style="margin-bottom:14px">'+ic("search")+'<input id="qSearch" aria-label="Search questions" placeholder="'+L("सवाल खोजिए…","Search questions…","Search questions…")+'" value="'+esc(topicSearch)+'"></div>';
+    if(!qs.length){
+      h+='<div class="slim-empty">'+ic("search")+'<span>'+t("noResult")+'</span></div>';
     }else{
-      h+='<div class="list" id="qList">'+shown.map((q,i)=>questionItem(q,i)).join("")+"</div>";
+      const shown=qs.slice(0,topicQShown);
+      if(hasChapters&&topicChapterFilter==="all"&&!topicSearch){
+        let lastTag=null,idx=0;
+        h+='<div class="list" id="qList">';
+        for(const q of shown){
+          const tag=q.topic_tag||"";
+          if(tag!==lastTag){
+            lastTag=tag;
+            const era=eraOfChapter(chapterNoOf(tag));
+            h+='<div class="era-head era-'+(era?era.key:"other")+'"><div class="era-main"><b>'+esc(tag||L("अन्य सवाल","Other questions","Other questions"))+"</b>"+
+              (era?'<span>'+esc(eraLabel(era))+"</span>":"")+'</div><span class="chip chip-accent">'+qty(byTag.get(tag).length,"सवाल","Question","Questions")+"</span></div>";
+          }
+          h+=questionItem(q,idx++,{allowReveal:true});
+        }
+        h+="</div>";
+      }else{
+        h+='<div class="list" id="qList">'+shown.map((q,i)=>questionItem(q,i,{allowReveal:true})).join("")+"</div>";
+      }
+      if(qs.length>topicQShown)
+        h+='<button class="btn btn-ghost block" style="margin-top:12px" data-act="q-more">'+L("और सवाल दिखाएँ","Show more questions","और questions दिखाएँ")+" ("+shown.length+"/"+qs.length+")</button>";
     }
-    if(qs.length>topicQShown)
-      h+='<button class="btn btn-ghost block" style="margin-top:12px" data-act="q-more">'+L("और सवाल दिखाएँ","Show more questions","और questions दिखाएँ")+" ("+shown.length+"/"+qs.length+")</button>";
   }
   return h;
 }
-function questionItem(q,i){
+function questionItem(q,i,opts){
   const bm=mine.bookmarks.includes(q.id);
   const disp=qDisplay(q,currentLang());
   const st=q.status||"published";
+  const allowReveal=!!(opts&&opts.allowReveal);
+  const revealed=isAdmin()||(allowReveal&&revealedQs.has(q.id));
+  const hasAnswer=q.answer!=null&&q.answer>=0;
   return '<div class="qcard" data-q="'+esc((q.question+" "+(q.question_hi||"")).toLowerCase())+'"><div class="row" style="flex-wrap:wrap"><span class="chip">Q'+(i+1)+"</span>"+
     (isAdmin()?statusChip(st):"")+
     (q.difficulty?'<span class="chip">'+esc(difficultyLabel(q.difficulty))+"</span>":"")+
@@ -1630,16 +1717,18 @@ function questionItem(q,i){
     (disp.secondary?'<div class="qtext-hi">'+esc(disp.secondary)+"</div>":"")+
     disp.options.map((o,oi)=>{
       const hiOpt=disp.secondaryOptions&&disp.secondaryOptions[oi]&&normalizeText(disp.secondaryOptions[oi])!==normalizeText(o)?disp.secondaryOptions[oi]:"";
-      return '<div class="opt'+(isAdmin()&&oi===q.answer?" right":"")+'"><span class="k">'+"ABCD"[oi]+'</span><span class="opt-txt"><span>'+esc(o)+"</span>"+
+      return '<div class="opt'+(revealed&&oi===q.answer?" right":"")+'"><span class="k">'+"ABCD"[oi]+'</span><span class="opt-txt"><span>'+esc(o)+"</span>"+
         (hiOpt?'<small class="opt-hi">'+esc(hiOpt)+"</small>":"")+"</span></div>";
     }).join("")+
     (q.topic_tag||q.source?'<div class="meta" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">'+
       (q.topic_tag?'<span class="chip">'+ic("flag")+' '+esc(q.topic_tag)+"</span>":"")+
       (q.source?'<span class="chip chip-accent">'+ic("book")+' '+esc(q.source)+"</span>":"")+"</div>":"")+
-    (isAdmin()&&(disp.explanation||disp.secondaryExplanation)
+    (revealed&&(disp.explanation||disp.secondaryExplanation)
       ?'<div class="exp"><b>'+t("explanation")+':</b> '+esc(disp.explanation||disp.secondaryExplanation)+
         (disp.explanation&&disp.secondaryExplanation?'<div class="exp-hi">'+esc(disp.secondaryExplanation)+"</div>":"")+"</div>":"")+
-    '<div class="row" style="margin-top:10px;flex-wrap:wrap"><button class="btn btn-ghost sm" data-act="report" data-id="'+q.id+'">'+ic("flag")+" "+L("सवाल की शिकायत करें","Report question","Report question")+'</button>'+
+    '<div class="row" style="margin-top:10px;flex-wrap:wrap">'+
+    (!isAdmin()&&allowReveal&&hasAnswer?'<button class="btn btn-ghost sm" data-act="toggle-reveal" data-id="'+q.id+'" aria-expanded="'+revealed+'">'+ic(revealed?"eyeOff":"eye")+" "+(revealed?L("उत्तर छिपाएँ","Hide Answer","Hide Answer"):L("उत्तर देखें","Show Answer","Show Answer"))+'</button>':"")+
+    '<button class="btn btn-ghost sm" data-act="report" data-id="'+q.id+'">'+ic("flag")+" "+L("सवाल की शिकायत करें","Report question","Report question")+'</button>'+
     (isAdmin()&&st!=="published"?'<button class="btn btn-primary sm" data-act="q-workflow" data-id="'+q.id+'" data-to="published">'+L("प्रकाशित करें","Publish","Publish")+'</button>':"")+
     "</div></div>";
 }
@@ -1697,9 +1786,15 @@ function historyHTML(){
 }
 function bookmarksHTML(){
   const qs=visibleBookmarkedQuestions();
+  const allShown=qs.length>0&&qs.every(q=>revealedQs.has(q.id));
   let h='<div class="page-head"><span class="page-ic">'+ic("bookmark")+'</span><div><h2>'+t("bookmarks")+'</h2><p>'+L("तुरंत दोहराव के लिए बचाए हुए सवाल।","Saved questions for quick revision.","तुरंत revision के लिए बचाए हुए सवाल।")+'</p></div></div>';
-  if(qs.length)h+='<button class="btn btn-accent block" data-act="start-bookmarks" style="margin-bottom:16px">'+ic("play")+" "+L("बुकमार्क सवालों का अभ्यास करें","Practice Bookmarked Questions","Practice Bookmarked Questions")+'</button>';
-  return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
+  if(qs.length){
+    h+='<div class="row" style="margin-bottom:16px;flex-wrap:wrap">'+
+      '<button class="btn btn-accent" style="flex:1" data-act="start-bookmarks">'+ic("play")+" "+L("बुकमार्क सवालों का अभ्यास करें","Practice Bookmarked Questions","Practice Bookmarked Questions")+'</button>'+
+      (!isAdmin()?'<button class="btn btn-ghost" data-act="toggle-reveal-all" aria-pressed="'+allShown+'">'+ic(allShown?"eyeOff":"eye")+" "+(allShown?L("सभी उत्तर छिपाएँ","Hide All Answers","Hide All Answers"):L("सभी उत्तर देखें","Show All Answers","Show All Answers"))+'</button>':"")+
+      '</div>';
+  }
+  return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i,{allowReveal:true})).join("")+"</div>"
     :'<div class="empty">'+emptyArt("bookmark")+'<b>'+L("अभी कोई बुकमार्क नहीं है","No bookmarks yet","अभी कोई bookmark नहीं है")+'</b><span>'+L("किसी सवाल पर बुकमार्क चिह्न दबाइए, वो यहाँ बच जाएगा।","Tap the bookmark icon on any question and it will be saved here.","किसी सवाल पर bookmark icon दबाइए, वो यहाँ बच जाएगा।")+'</span></div>');
 }
 function wrongQuestions(){
@@ -2115,8 +2210,8 @@ function renderTest(){
     '<div class="palette-drawer'+(paletteOpen?" open":"")+'" id="paletteDrawer"><div class="sec-head"><h2>'+L("सवालों की सूची","Question Palette","Question Palette")+'</h2><div class="sp"></div><span class="chip">'+answered+" "+L("उत्तर","Ans","Ans")+" • "+notAnsCnt+" "+L("बाकी","Left","Left")+" • "+markedCnt+" "+L("चिह्नित","Marked","Marked")+'</span></div><div class="palette">'+
     test.questions.map((_,i)=>{
       const st=test.answers[i]!=null?(test.marked[i]?"ansmark":"ans"):test.marked[i]?"mark":test.visited[i]?"notans":"notvisited";
-      const stLabel={ans:"Answered",notans:"Not answered",notvisited:"Not visited",mark:"Marked for review",ansmark:"Answered and marked"}[st];
-      return '<button data-act="jump" data-i="'+i+'" aria-label="Question '+(i+1)+", "+stLabel+(i===test.cur?", current":"")+'" aria-current="'+(i===test.cur)+'" class="'+(i===test.cur?"cur ":"")+st+'">'+(i+1)+"</button>";}).join("")+
+      const stLabel={ans:L("उत्तर दिया","Answered","Answered"),notans:L("उत्तर नहीं दिया","Not answered","Not answered"),notvisited:L("देखा नहीं","Not visited","Not visited"),mark:L("चिह्नित","Marked for review","Marked for review"),ansmark:L("उत्तर + चिह्नित","Answered and marked","Answered and marked")}[st];
+      return '<button data-act="jump" data-i="'+i+'" aria-label="'+L("सवाल ","Question ","Question ")+(i+1)+", "+stLabel+(i===test.cur?", "+L("वर्तमान","current","current"):"")+'" aria-current="'+(i===test.cur)+'" class="'+(i===test.cur?"cur ":"")+st+'">'+(i+1)+"</button>";}).join("")+
     '</div><div class="palette-legend"><span><i class="lg-ans"></i>'+L("उत्तर दिया","Answered","Answered")+'</span><span><i class="lg-notans"></i>'+L("उत्तर नहीं दिया","Not Answered","Not Answered")+'</span><span><i class="lg-notvisited"></i>'+L("देखा नहीं","Not Visited","Not Visited")+'</span><span><i class="lg-mark"></i>'+L("चिह्नित","Marked","Marked")+'</span><span><i class="lg-ansmark"></i>'+L("उत्तर + चिह्नित","Answered + Marked","Answered + Marked")+'</span><span><i class="lg-cur"></i>'+L("वर्तमान","Current","Current")+'</span></div></div></div>';
   clearInterval(timerInt);
   const tick=()=>{
@@ -2631,15 +2726,25 @@ document.addEventListener("click",async e=>{
     }
     else if(act==="open-category"){view={name:"category",id};render();}
     else if(act==="open-section"){sectionEraFilter="all";sectionSearch="";view={name:"section",id};render();}
-    else if(act==="open-topic"){closeModal();topicQShown=50;topicChapterFilter="all";view={name:"topic",id};render();}
+    else if(act==="open-topic"){closeModal();topicQShown=50;topicChapterFilter="all";topicSearch="";view={name:"topic",id};render();}
     else if(act==="q-more"){topicQShown+=50;render();}
+    else if(act==="toggle-reveal"){if(revealedQs.has(id))revealedQs.delete(id);else revealedQs.add(id);render();}
+    else if(act==="toggle-reveal-all"){
+      const qs=visibleBookmarkedQuestions();
+      const allShown=qs.length>0&&qs.every(q=>revealedQs.has(q.id));
+      if(allShown)qs.forEach(q=>revealedQs.delete(q.id));
+      else qs.forEach(q=>revealedQs.add(q.id));
+      render();
+    }
+    else if(act==="search-show-all-home"){homeSearchAll=true;const inp=$("#homeSearch");if(inp)inp.dispatchEvent(new Event("input",{bubbles:true}));}
+    else if(act==="search-show-all-exams"){examSearchAll=true;const inp=$("#examSearch");if(inp)inp.dispatchEvent(new Event("input",{bubbles:true}));}
     else if(act==="open-attempt"){reviewFilter="all";view={name:"attempt",id};render();}
     else if(act==="start-setup")startSetup(id,el.dataset.topic||null);
     else if(act==="start-test"){
       const mt=allTests().find(x=>x.id===id);
       if(mt)startSetup(mt.section_id,mt.topic_id||null,null,mt);
     }
-    else if(act==="start-bookmarks")startSetup(null,null,{questions:visibleQuestions().filter(q=>mine.bookmarks.includes(q.id)),sectionName:L("दोहराव","Revision","Revision"),topicName:t("bookmarks"),testType:"topic"});
+    else if(act==="start-bookmarks")startSetup(null,null,{questions:visibleBookmarkedQuestions(),sectionName:L("दोहराव","Revision","Revision"),topicName:t("bookmarks"),testType:"topic"});
     else if(act==="open-mistakes"){view={name:"mistakes"};render();}
     else if(act==="start-wrong"){const wq=wrongQuestions();
       if(wq.length)startSetup(null,null,{questions:wq,sectionName:L("दोहराव","Revision","Revision"),topicName:t("mistakesCopy"),testType:"topic"});
@@ -2684,13 +2789,48 @@ document.addEventListener("click",async e=>{
       toast(i>=0?L("बुकमार्क हटाया गया","Bookmark removed","Bookmark removed"):L("बुकमार्क किया गया","Bookmarked","Bookmarked"));
     }
     else if(act==="report"){
-      const reason=await nameModal(L("सवाल की शिकायत करें","Report Question","Report Question"),L("इस सवाल में क्या गलत है? (गलत उत्तर, वर्तनी, अस्पष्ट आदि)","What is wrong with this question? (wrong answer, typo, unclear, etc.)","इस सवाल में क्या गलत है? (wrong answer, typo, unclear आदि)"));
-      if(!reason)return;
-      const rep={id:uid(),question_id:id,reason,status:"open",admin_note:"",by:me.email,created_at:new Date().toISOString()};
-      if(CLOUD)await sb("/rest/v1/question_reports",{method:"POST",headers:{Prefer:"return=minimal"},
-        body:JSON.stringify({question_id:id,reason})});
-      else{const reps=(await idb.get("reports"))||[];reps.unshift(rep);await idb.set("reports",reps);if(isAdmin())adminData.reports=reps;}
-      toast(L("शिकायत भेज दी गई। धन्यवाद ✓","Report sent. Thank you ✓","Report भेज दी गई। धन्यवाद ✓"));
+      const existingReps=CLOUD?[]:((await idb.get("reports"))||[]);
+      if(myOpenReports.has(id)||hasOpenDuplicateReport(existingReps,id,me.email)){
+        return toast(L("आप इस सवाल की शिकायत पहले ही भेज चुके हैं — यह जाँच में है।","You already reported this question — it is under review.","आप इस सवाल की report पहले ही भेज चुके हैं — यह review में है।"));
+      }
+      const presets=[
+        L("उत्तर कुंजी गलत है","Wrong answer key","Wrong answer key"),
+        L("वर्तनी या छपाई की गलती","Typo / formatting error","Typo / formatting error"),
+        L("सवाल या विकल्प अस्पष्ट हैं","Question or options unclear","Question या options unclear हैं"),
+        L("गलत अध्याय या विषय में है","Wrong chapter / topic","Wrong chapter / topic")
+      ];
+      modal("<h3>"+L("सवाल की शिकायत करें","Report Question","Report Question")+"</h3>"+
+        "<p class='muted small'>"+L("नीचे समस्या चुनिए या विस्तार से लिखिए (कम से कम 5 अक्षर)।","Pick an issue below or describe what is wrong (at least 5 characters).","नीचे issue चुनिए या कम से कम 5 अक्षरों में लिखिए।")+"</p>"+
+        "<div class='chips-row' style='margin:10px 0 6px'>"+presets.map(p=>"<button type='button' class='filter-chip' data-rep-preset='"+esc(p)+"'>"+esc(p)+"</button>").join("")+"</div>"+
+        "<label for='repTxt'>"+L("विवरण","Details","Details")+"</label>"+
+        "<textarea id='repTxt' rows='3' maxlength='500' placeholder='"+L("इस सवाल में क्या गलत है? (गलत उत्तर, वर्तनी, अस्पष्ट आदि)","What is wrong with this question? (wrong answer, typo, unclear, etc.)","इस सवाल में क्या गलत है? (wrong answer, typo, unclear आदि)")+"'></textarea>"+
+        "<div id='repErr' class='err' role='alert' aria-live='polite' style='display:none;margin-top:10px'></div>"+
+        "<div class='row' style='margin-top:18px'><button class='btn btn-ghost' data-act='close-modal' style='flex:1'>"+t("cancel")+"</button>"+
+        "<button class='btn btn-accent' id='repGo' style='flex:1'>"+L("शिकायत भेजें","Submit Report","Submit Report")+"</button></div>");
+      $("#modalRoot").querySelectorAll("[data-rep-preset]").forEach(b=>b.onclick=()=>{
+        const ta=$("#repTxt");if(!ta)return;
+        ta.value=b.dataset.repPreset;
+        const er=$("#repErr");if(er)er.style.display="none";
+        ta.focus();
+      });
+      $("#repGo").onclick=async()=>{
+        const v=validateReportReason($("#repTxt")?$("#repTxt").value:"");
+        const er=$("#repErr");
+        if(!v.ok){if(er){er.textContent=v.error;er.style.display="block";}return;}
+        if(er)er.style.display="none";
+        const reps=CLOUD?[]:((await idb.get("reports"))||[]);
+        if(myOpenReports.has(id)||hasOpenDuplicateReport(reps,id,me.email)){
+          closeModal();
+          return toast(L("आप इस सवाल की शिकायत पहले ही भेज चुके हैं।","You already reported this question.","आप इस सवाल की report पहले ही भेज चुके हैं।"));
+        }
+        const rep={id:uid(),question_id:id,reason:v.reason,status:"open",admin_note:"",by:me.email,created_at:new Date().toISOString()};
+        if(CLOUD)await sb("/rest/v1/question_reports",{method:"POST",headers:{Prefer:"return=minimal"},
+          body:JSON.stringify({question_id:id,reason:v.reason})});
+        else{reps.unshift(rep);await idb.set("reports",reps);if(isAdmin())adminData.reports=reps;}
+        myOpenReports.add(id);
+        closeModal();
+        toast(L("शिकायत भेज दी गई। धन्यवाद ✓","Report sent. Thank you ✓","Report भेज दी गई। धन्यवाद ✓"));
+      };
     }
     /* ---- admin content & workflow actions ---- */
     else if(act==="q-workflow"&&isAdmin()){
@@ -2818,53 +2958,83 @@ document.addEventListener("input",e=>{
   if(e.target.id==="sectionSearch"){sectionSearch=e.target.value;const pos=e.target.selectionStart;render();const n=$("#sectionSearch");if(n){n.focus();n.setSelectionRange(pos,pos);}return;}
   if(e.target.id==="adminSearch"){adminSearch=e.target.value;adminPage=1;const pos=e.target.selectionStart;render();const n=$("#adminSearch");if(n){n.focus();n.setSelectionRange(pos,pos);}return;}
   if(e.target.id==="homeSearch"){
-    const v=e.target.value.trim().toLowerCase();const box=document.getElementById("searchResults");
+    const v=e.target.value.trim();const box=document.getElementById("searchResults");
     if(!box)return;
+    if(e.isTrusted)homeSearchAll=false;
     const body=document.getElementById("homeBody");if(body)body.style.display=v?"none":"";
-    if(!v){box.innerHTML="";return;}
+    if(!v){box.innerHTML="";homeSearchAll=false;return;}
     const hits=[];
-    for(const mt of visibleTests())if(mt.title.toLowerCase().includes(v)){
+    for(const mt of sortChapterOrder(visibleTests())){
       const sec=sectionById(mt.section_id);
-      hits.push({label:mt.title,sub:(sec?sec.name+" • ":"")+(TEST_TYPES[mt.test_type]||"Test"),act:"start-test",id:mt.id,icon:ic("play")});
+      const era=eraOfTest(mt);
+      const title=testDisplayTitle(mt);
+      const hay=title+" "+(sec?sec.name+" "+sectionLabel(sec.name):"")+" "+(era?era.hi+" "+era.en:"")+" "+(mt.test_type||"");
+      if(matchesSearch(hay,v)){
+        hits.push({rank:1,label:title,sub:(sec?sectionLabel(sec.name)+" • ":"")+testTypeLabel(mt.test_type)+" • "+qty(testQuestions(mt).length,"सवाल","Question","Questions"),act:"start-test",id:mt.id,icon:ic("play")});
+      }
     }
-    for(const sec of content.sections)if(sec.kind!=="book"&&sec.name.toLowerCase().includes(v)&&!(sec.kind==="job"&&sectionById(sec.parent_id)&&sec.name.trim().toLowerCase()===sectionById(sec.parent_id).name.trim().toLowerCase()))
-      hits.push(sec.kind==="category"
-        ?{rank:2,label:sec.name,sub:examsOf(sec.id).length+" "+t("examTypes"),act:"open-category",id:sec.id,icon:ic(catMeta(sec.name).icon)}
-        :{rank:sec.kind==="foundation"?0:2,label:sec.name,sub:sec.kind==="foundation"?L("नींव • मूल बातें सबसे पहले","Foundation • basics first","Foundation • basics सबसे पहले"):(sectionById(sec.parent_id)?sectionById(sec.parent_id).name:"Exam"),act:"open-section",id:sec.id,icon:ic(sectionMeta(sec).icon)});
-    for(const t of content.topics)if(t.name.toLowerCase().includes(v)){const sec=sectionById(t.section_id);
-      hits.push({label:t.name,sub:sec?sec.name:"",act:"open-topic",id:t.id,icon:ic((SUBJECT_META[t.name]||{}).icon||"book")});}
-    const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.label.toLowerCase()+"|"+h.sub.toLowerCase();
-      if(seenHit.has(k))return false;seenHit.add(k);return true;}).sort((a,b)=>(a.rank||1)-(b.rank||1));
-    box.innerHTML='<div class="search-results"><div class="sec-head" style="margin:14px 0 4px"><h2>'+t("searchResults")+'</h2></div>'+(uniq.length?uniq.slice(0,20).map(h=>
-      '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
-      :'<div class="empty" style="padding:18px"><b>'+t("noResult")+'</b><span>'+L("नींव, SSC, Railway या गणित लिखकर देखिए।","Try Foundation, SSC, Railway or Maths.","Foundation, SSC, Railway या Maths लिखकर देखिए।")+'</span></div>')+"</div>";
+    for(const sec of content.sections)if(sec.kind!=="book"&&!(sec.kind==="job"&&sectionById(sec.parent_id)&&sec.name.trim().toLowerCase()===sectionById(sec.parent_id).name.trim().toLowerCase())){
+      const hay=sec.name+" "+sectionLabel(sec.name)+(sec.kind==="foundation"?" foundation नींव basics":"");
+      if(matchesSearch(hay,v)){
+        hits.push(sec.kind==="category"
+          ?{rank:2,label:sec.name,sub:qty(examsOf(sec.id).length,"परीक्षा प्रकार","exam type","exam types"),act:"open-category",id:sec.id,icon:ic(catMeta(sec.name).icon)}
+          :{rank:sec.kind==="foundation"?0:2,label:sectionLabel(sec.name),sub:sec.kind==="foundation"?L("नींव • मूल बातें सबसे पहले","Foundation • basics first","Foundation • basics सबसे पहले"):(sectionById(sec.parent_id)?sectionById(sec.parent_id).name:t("exams")),act:"open-section",id:sec.id,icon:ic(sectionMeta(sec).icon)});
+      }
+    }
+    for(const tp of content.topics){
+      const sec=sectionById(tp.section_id);
+      const hay=tp.name+" "+subjectLabel(tp.name)+" "+(sec?sec.name:"");
+      if(matchesSearch(hay,v)){
+        const qn=publishedQuestionsOf(tp.id).length;
+        hits.push({rank:1,label:subjectLabel(tp.name),sub:(sec?sectionLabel(sec.name):"")+(qn?" • "+qty(qn,"सवाल","Question","Questions"):""),act:"open-topic",id:tp.id,icon:ic((SUBJECT_META[tp.name]||{}).icon||"book")});
+      }
+    }
+    const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.id+"|"+h.label.toLowerCase();
+      if(seenHit.has(k))return false;seenHit.add(k);return true;}).sort((a,b)=>(a.rank-b.rank));
+    const shown=homeSearchAll?uniq:uniq.slice(0,20);
+    const hasMore=uniq.length>shown.length;
+    box.innerHTML='<div class="search-results"><div class="sec-head" style="margin:14px 0 4px"><h2>'+t("searchResults")+' ('+uniq.length+')</h2><div class="sp"></div>'+
+      (hasMore?'<span class="chip">'+L("दिख रहे हैं","Showing","Showing")+" "+shown.length+" / "+uniq.length+"</span>":"")+'</div>'+
+      (shown.length?shown.map(h=>
+        '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")+
+        (hasMore?'<button class="btn btn-ghost block" style="margin-top:10px" data-act="search-show-all-home">'+L("सभी ","Show all ","Show all ")+uniq.length+" "+L("परिणाम दिखाएँ","results","results")+'</button>':"")
+      :'<div class="empty" style="padding:18px"><b>'+t("noResult")+'</b><span>'+L("इतिहास, नींव, SSC, Railway या गणित लिखकर देखिए।","Try History, Foundation, SSC, Railway or Maths.","इतिहास, Foundation, SSC, Railway या Maths लिखकर देखिए।")+'</span></div>')+"</div>";
     return;
   }
   if(e.target.id==="examSearch"){
-    const v=e.target.value.trim().toLowerCase();const box=document.getElementById("examSearchResults");
+    const v=e.target.value.trim();const box=document.getElementById("examSearchResults");
     if(!box)return;
+    if(e.isTrusted)examSearchAll=false;
     const body=document.getElementById("examsBody");if(body)body.style.display=v?"none":"";
-    if(!v){box.innerHTML="";return;}
+    if(!v){box.innerHTML="";examSearchAll=false;return;}
     const hits=[];
     const fnd=foundationSection();
-    if(fnd&&("foundation".includes(v)||fnd.name.toLowerCase().includes(v)))
-      hits.push({label:"Foundation",sub:L("मूल बातें सबसे पहले • ","Basics first • ","Basics सबसे पहले • ")+topicsOf(fnd.id).length+" "+t("subjects"),act:"open-section",id:fnd.id,icon:ic("layers")});
-    for(const c of categories())if(c.name.toLowerCase().includes(v))
-      hits.push({label:c.name,sub:examsOf(c.id).length+" "+t("examTypes"),act:"open-category",id:c.id,icon:ic(catMeta(c.name).icon)});
-    for(const ex of content.sections.filter(x=>x.kind==="job"&&!(sectionById(x.parent_id)&&x.name.trim().toLowerCase()===sectionById(x.parent_id).name.trim().toLowerCase())))if(ex.name.toLowerCase().includes(v)){
+    if(fnd&&matchesSearch("foundation नींव "+fnd.name,v))
+      hits.push({label:sectionLabel(fnd.name),sub:L("मूल बातें सबसे पहले • ","Basics first • ","Basics सबसे पहले • ")+qty(topicsOf(fnd.id).length,"विषय","Subject","Subjects"),act:"open-section",id:fnd.id,icon:ic("layers")});
+    for(const c of categories())if(matchesSearch(c.name,v))
+      hits.push({label:c.name,sub:qty(examsOf(c.id).length,"परीक्षा प्रकार","exam type","exam types"),act:"open-category",id:c.id,icon:ic(catMeta(c.name).icon)});
+    for(const ex of content.sections.filter(x=>x.kind==="job"&&!(sectionById(x.parent_id)&&x.name.trim().toLowerCase()===sectionById(x.parent_id).name.trim().toLowerCase()))){
       const cat=sectionById(ex.parent_id);
-      hits.push({label:ex.name,sub:cat?cat.name:t("exams"),act:"open-section",id:ex.id,icon:ic(sectionMeta(ex).icon)});}
-    const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.label.toLowerCase()+"|"+h.sub.toLowerCase();
+      if(matchesSearch(ex.name+" "+(cat?cat.name:""),v)){
+        hits.push({label:ex.name,sub:cat?cat.name:t("exams"),act:"open-section",id:ex.id,icon:ic(sectionMeta(ex).icon)});
+      }
+    }
+    const seenHit=new Set();const uniq=hits.filter(h=>{const k=h.act+"|"+h.id+"|"+h.label.toLowerCase();
       if(seenHit.has(k))return false;seenHit.add(k);return true;});
-    box.innerHTML='<div class="search-results" style="margin-bottom:16px"><div class="sec-head" style="margin:4px 0"><h2>'+t("searchResults")+'</h2></div>'+(uniq.length?uniq.slice(0,20).map(h=>
-      '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")
-      :'<div class="empty" style="padding:18px"><b>'+t("noResult")+'</b><span>'+L("नींव, SSC, Banking, NDA या BPSC लिखकर देखिए।","Try Foundation, SSC, Banking, NDA or BPSC.","Foundation, SSC, Banking, NDA या BPSC लिखकर देखिए।")+'</span></div>')+"</div>";
+    const shown=examSearchAll?uniq:uniq.slice(0,20);
+    const hasMore=uniq.length>shown.length;
+    box.innerHTML='<div class="search-results" style="margin-bottom:16px"><div class="sec-head" style="margin:4px 0"><h2>'+t("searchResults")+' ('+uniq.length+')</h2><div class="sp"></div>'+
+      (hasMore?'<span class="chip">'+L("दिख रहे हैं","Showing","Showing")+" "+shown.length+" / "+uniq.length+"</span>":"")+'</div>'+
+      (shown.length?shown.map(h=>
+        '<button class="list-item" data-act="'+h.act+'" data-id="'+h.id+'"><span class="exam-ic sm">'+h.icon+'</span><span class="attempt-main"><b>'+esc(h.label)+"</b><span>"+esc(h.sub)+"</span></span>"+ic("chevR")+"</button>").join("")+
+        (hasMore?'<button class="btn btn-ghost block" style="margin-top:10px" data-act="search-show-all-exams">'+L("सभी ","Show all ","Show all ")+uniq.length+" "+L("परिणाम दिखाएँ","results","results")+'</button>':"")
+      :'<div class="empty" style="padding:18px"><b>'+t("noResult")+'</b><span>'+L("नींव, रेलवे, बैंकिंग, SSC, NDA या BPSC लिखकर देखिए।","Try Foundation, Railway, Banking, SSC, NDA or BPSC.","Foundation, रेलवे, SSC, Banking, NDA या BPSC लिखकर देखिए।")+'</span></div>')+"</div>";
     return;
   }
   if(e.target.id==="qSearch"){
-    const v=e.target.value.toLowerCase();
-    document.querySelectorAll("#qList .qcard").forEach(c=>{
-      c.style.display=c.dataset.q.includes(v)?"":"none";});
+    topicSearch=e.target.value;topicQShown=50;
+    const pos=e.target.selectionStart;render();
+    const n=$("#qSearch");if(n){n.focus();n.setSelectionRange(pos,pos);}
   }
 });
 document.addEventListener("change",async e=>{

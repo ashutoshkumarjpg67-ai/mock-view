@@ -83,8 +83,9 @@ p{margin:0}
 .chip.gold{background:var(--accent-soft);color:var(--gold-ink)}
 .chip-light{background:rgba(255,255,255,.18);color:#fff}
 .field{position:relative}
-.field .ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:19px;height:19px;color:var(--faint)}
+.field>.ic{position:absolute;left:14px;top:50%;transform:translateY(-50%);width:19px;height:19px;color:var(--faint);pointer-events:none}
 .field input{padding-left:43px}
+.field-pass input{padding-right:50px}
 .err{background:var(--red-soft);color:var(--red-ink);border-radius:var(--r-sm);padding:11px 14px;font-size:.9rem;margin-top:14px;font-weight:600}
 .okmsg{background:var(--green-soft);color:var(--green-ink);border-radius:var(--r-sm);padding:11px 14px;font-size:.9rem;margin-top:14px;font-weight:600}
 .iconbtn{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:var(--soft);color:var(--teal-dark);position:relative;transition:transform .12s}
@@ -1603,9 +1604,11 @@ html[data-theme="dark"] .prep-navy{color:var(--text)}
 html[data-theme="dark"] .ex-ssc,html[data-theme="dark"] .ex-rail,
 html[data-theme="dark"] .ex-bank,html[data-theme="dark"] .ex-def,
 html[data-theme="dark"] .ex-upsc,html[data-theme="dark"] .ex-psc,
-html[data-theme="dark"] .ex-teach,html[data-theme="dark"] .ex-book{
-  --exam:#93C5FD;--exam-soft:#16294D}
-html[data-theme="dark"] .ex-police{--exam:#FBBF24;--exam-soft:#33240A}
+html[data-theme="dark"] .ex-teach,html[data-theme="dark"] .ex-book,
+html[data-theme="dark"] .ex-foundation{
+  --exam:#93C5FD;--exam-soft:#16294D;--cat:#93C5FD;--cat-soft:#16294D}
+html[data-theme="dark"] .ex-police{--exam:#FBBF24;--exam-soft:#33240A;--cat:#FBBF24;--cat-soft:#33240A}
+html[data-theme="dark"] select option{background:var(--surface);color:var(--text)}
 
 /* ---------- empty / skeleton ---------- */
 .empty,.slim-empty{background:var(--surface);border:1.5px dashed var(--border);
@@ -1850,8 +1853,10 @@ tbody tr{transition:background-color .15s}
 }
 
 /* ===== v5.6 premium phases: drawer, quick actions, library, a11y ===== */
-.modal{position:relative}.modal-close{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:12px;background:var(--surface-muted,#eef2f8);color:inherit;display:grid;place-items:center;cursor:pointer;z-index:2}
-.pass-eye{border:0;background:transparent;color:var(--text-muted);width:44px;height:44px;display:grid;place-items:center;cursor:pointer;flex:none}
+.modal{position:relative}.modal-close{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:12px;background:var(--surface-muted,#eef2f8);color:var(--text);display:grid;place-items:center;cursor:pointer;z-index:2}
+.pass-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:var(--text-secondary);width:44px;height:44px;border-radius:10px;display:grid;place-items:center;cursor:pointer;z-index:2}
+.pass-eye .ic{position:static;transform:none;width:20px;height:20px;color:currentColor}
+.pass-eye:hover{color:var(--text)}
 .quick-actions{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:14px 0}
 .quick-actions button{min-height:64px;border:1px solid var(--border);border-radius:16px;background:var(--surface);color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-weight:700;font-size:.78rem;cursor:pointer}
 .quick-actions button:active{transform:scale(.97)}
@@ -1901,7 +1906,7 @@ select#tsMode{white-space:normal;text-overflow:clip}
 .org-head .chip{flex:none}
 /* Breadcrumbs: Home › Exams › Category › Exam › Subject */
 .crumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:2px 0 14px;font-size:.86rem}
-.crumb{border:0;background:transparent;color:var(--accent-blue,#2563EB);font:inherit;font-weight:700;
+.crumb{border:0;background:transparent;color:var(--accent-blue-ink,#1D4ED8);font:inherit;font-weight:700;
   padding:6px 4px;cursor:pointer;border-radius:8px;white-space:normal;text-align:left}
 .crumb.cur{color:var(--text);cursor:default}
 .crumb-sep{color:var(--text-faint,#94a3b8);font-weight:800}
