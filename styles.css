@@ -1945,3 +1945,20 @@ html[data-theme="dark"] .done-badge{color:#4ADE80}
 /* Topic chapter selector full width */
 .library-tools select#topicChapter{width:100%}
 @media(max-width:380px){.era-main{min-width:140px}.org-sub{font-size:.8rem}}
+
+/* v5.9.5 QA fixes: desktop centering, sidebar email, modal close */
+@media(min-width:1024px){
+  .wrap{margin-left:max(256px,calc(256px + (100vw - 256px - 1120px)/2));width:auto}
+  .skeleton-wrap{margin-left:max(256px,calc(256px + (100vw - 256px - 1120px)/2));width:auto}
+}
+@media(min-width:1280px){
+  .wrap{margin-left:max(256px,calc(256px + (100vw - 256px - 1200px)/2))}
+}
+@media(min-width:1440px){
+  .wrap{margin-left:max(272px,calc(272px + (100vw - 272px - 1280px)/2));width:auto}
+  .skeleton-wrap{margin-left:max(272px,calc(272px + (100vw - 272px - 1280px)/2));width:auto}
+}
+.side-foot{align-items:flex-start}
+.side-user span{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
+.modal{padding-top:56px}
+.modal h3{padding-right:8px}
