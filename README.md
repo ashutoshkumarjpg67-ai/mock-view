@@ -1,15 +1,16 @@
 # Mock View
 
 Professional installable PWA for government-job MCQ mock tests:
-SSC, Railway and Bihar Police (subject-wise) plus a book/publication-wise
-section (Khan Sir Publication first). Vanilla HTML/CSS/JS — no framework,
-no SDK, fast on weak networks. Navy/gold premium design, English UI,
-Hindi content fully supported.
+Foundation first (Maths, Reasoning, English, General Studies, History,
+Hindi), then SSC, Railway, Banking, Defence, Police, UPSC, State PSC and
+Teaching categories. Vanilla HTML/CSS/JS — no framework, no SDK, fast on
+weak networks. Premium navy/electric-blue design, Light/Dark/System themes,
+Hindi/English/Bilingual UI and content.
 
 ## Features
 - Email/password login + signup + password reset (Supabase Auth in cloud mode)
 - Admin (content manager) vs normal users; attempts/history/bookmarks per user
-- Jobs → subjects, Books → publication → book → chapters, all addable in-app (admin)
+- Foundation subjects + exam categories → sub-exams → subjects, addable in-app (admin)
 - Add questions one-by-one or bulk paste import (A/B/C/D + Ans + Explanation)
 - CBT-style mock test: timer, question palette, mark-for-review,
   negative-marking option, score/marks/accuracy/time-per-question review

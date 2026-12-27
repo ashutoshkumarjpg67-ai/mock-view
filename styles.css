@@ -1848,3 +1848,25 @@ tbody tr{transition:background-color .15s}
   *,*::before,*::after{animation:none!important;transition:none!important}
   html{scroll-behavior:auto}
 }
+
+/* ===== v5.6 premium phases: drawer, quick actions, library, a11y ===== */
+.modal{position:relative}.modal-close{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:12px;background:var(--surface-muted,#eef2f8);color:inherit;display:grid;place-items:center;cursor:pointer;z-index:2}
+.pass-eye{border:0;background:transparent;color:var(--text-muted);width:44px;height:44px;display:grid;place-items:center;cursor:pointer;flex:none}
+.quick-actions{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:14px 0}
+.quick-actions button{min-height:64px;border:1px solid var(--border);border-radius:16px;background:var(--surface);color:var(--text);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-weight:700;font-size:.78rem;cursor:pointer}
+.quick-actions button:active{transform:scale(.97)}
+.library-tools{display:grid;grid-template-columns:1fr;gap:8px;margin:10px 0}
+.library-tools select{min-height:48px;border-radius:12px;border:1px solid var(--border);background:var(--surface);color:var(--text);padding:0 12px;font:inherit}
+@media(min-width:700px){.library-tools{grid-template-columns:1fr 160px 180px}}
+.palette-toggle{margin-top:14px}
+@media(max-width:1023px){.palette-drawer{display:none}.palette-drawer.open{display:block;animation:sheetUp .22s ease}}
+@media(min-width:1024px){.palette-toggle{display:none}.palette-drawer{display:block}}
+@keyframes sheetUp{from{transform:translateY(14px);opacity:.4}to{transform:none;opacity:1}}
+.pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:16px 0;font-weight:700}
+.prep-card small{margin-left:4px}
+select#tsMode{white-space:normal;text-overflow:clip}
+.tab-bar{overflow-x:auto;scrollbar-width:none}.tab-btn{min-height:44px;white-space:nowrap}
+.iconbtn,.avatar{min-width:44px;min-height:44px}
+.filter-chip{min-height:40px}
+@media(max-width:380px){.quick-actions{gap:6px}.quick-actions button{font-size:.68rem;min-height:58px}}
+@media(prefers-reduced-motion:reduce){.palette-drawer.open{animation:none}}

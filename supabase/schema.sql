@@ -19,7 +19,7 @@ create table if not exists public.publications (
 
 create table if not exists public.sections (
   id uuid primary key default gen_random_uuid(),
-  kind text not null check (kind in ('category','job','book')),
+  kind text not null check (kind in ('foundation','category','job')),
   parent_id uuid references public.sections(id) on delete set null,
   name text not null,
   publication_id uuid references public.publications(id) on delete restrict,
@@ -615,12 +615,11 @@ grant execute on function public.check_answer(uuid,int,uuid) to authenticated;
 grant execute on function public.submit_attempt(uuid,jsonb,jsonb) to authenticated;
 
 -- ==================== IDEMPOTENT STRUCTURE SEED ====================
--- Seeds 8 All-India exam categories, sub-exams, and Khan Sir Publication.
--- ZERO invented books, ZERO invented questions, ZERO unverified exam patterns.
-
-insert into public.publications (name)
-select 'Khan Sir Publication'
-where not exists (select 1 from public.publications where lower(name) = lower('Khan Sir Publication'));
+-- Seeds Foundation + 8 All-India exam categories and sub-exams (structure only).
+-- ZERO invented questions, ZERO unverified exam patterns.
+insert into public.sections (kind, name)
+select 'foundation', 'Foundation'
+where not exists (select 1 from public.sections where kind = 'foundation');
 
 do $$
 declare
