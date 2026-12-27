@@ -1870,3 +1870,13 @@ select#tsMode{white-space:normal;text-overflow:clip}
 .filter-chip{min-height:40px}
 @media(max-width:380px){.quick-actions{gap:6px}.quick-actions button{font-size:.68rem;min-height:58px}}
 @media(prefers-reduced-motion:reduce){.palette-drawer.open{animation:none}}
+
+/* ===== v5.7.1 QA fixes: foundation chips + palette drawer ===== */
+/* .foundation-main>span{display:block} outranks .foundation-chips{display:flex},
+   which made chips inline so "General Studies" split across two pill fragments.
+   Restore the flex row and keep every chip on one line. */
+.foundation-main>span.foundation-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px;min-width:0}
+.foundation-chips i{display:inline-flex;align-items:center;flex:0 1 auto;max-width:100%;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.foundation-card{overflow:hidden}
+.palette-drawer{scroll-margin-top:76px}
