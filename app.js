@@ -180,6 +180,84 @@ function scoreTest(questions,answers,negMark,marksPerQ){
     accuracy:attempted?Math.round(correct/attempted*100):0,
     scorePct:total?Math.round(correct/total*100):0,review};
 }
+/* Attempt statistics — always derived from the review rows when present,
+   so a stale correct/wrong field can never undercount answered questions.
+   Accuracy is weighted by questions answered, never a simple average of
+   per-test percentages (a 2-question test must not outweigh a 100-question
+   one). */
+function attemptCounts(a){
+  const rev=Array.isArray(a&&a.review)?a.review:[];
+  if(rev.length){
+    let correct=0,answered=0;
+    for(const r of rev){
+      if(r&&r.picked!=null&&r.picked>=0){answered++;if(r.picked===r.answer)correct++;}
+    }
+    return {correct,wrong:answered-correct,answered,total:rev.length};
+  }
+  const correct=a&&a.correct||0,wrong=a&&a.wrong||0;
+  const total=(a&&a.total)||(correct+wrong+((a&&a.skipped)||0));
+  return {correct,wrong,answered:correct+wrong,total};
+}
+function weightedAccuracy(attempts){
+  let correct=0,answered=0;
+  for(const a of attempts||[]){const c=attemptCounts(a);correct+=c.correct;answered+=c.answered;}
+  if(answered)return Math.round(correct/answered*100);
+  const list=(attempts||[]).filter(a=>a&&(a.accuracy!=null||a.score_pct!=null));
+  return list.length?Math.round(list.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:a.score_pct),0)/list.length):0;
+}
+function questionsSolved(attempts){
+  return (attempts||[]).reduce((n,a)=>n+attemptCounts(a).answered,0);
+}
+/* Score percent weighted by test size (correct / total questions). */
+function weightedScorePct(attempts){
+  let correct=0,total=0;
+  for(const a of attempts||[]){const c=attemptCounts(a);correct+=c.correct;total+=c.total;}
+  return total?Math.round(correct/total*100):0;
+}
+/* Subject performance, one row per chapter/subject. The same chapter can
+   arrive under different names — mock-test title ("History 02 — सिंधु घाटी
+   सभ्यता (Indus Valley Civilization)"), question topic tag ("History 02 —
+   आद्य-ऐतिहासिक काल / सिंधु घाटी"), or a generic topic attempt whose review
+   rows carry chapter tags — so rows are canonicalised by chapter and
+   aggregated with question-weighted scores, never duplicated. */
+function chapterKeyOf(name){
+  const m=String(name||"").match(/history\s*0*(\d+)/i);
+  return m?"history-"+Number(m[1]):null;
+}
+function subjectPerformance(attempts){
+  const rows=new Map();
+  const add=(key,label,correct,total)=>{
+    if(!total)return;
+    const r=rows.get(key)||{k:label,n:0,correct:0,total:0};
+    if(label.length<r.k.length)r.k=label;
+    r.n++;r.correct+=correct;r.total+=total;rows.set(key,r);
+  };
+  for(const a of attempts||[]){
+    const sec=String(a.section_name||"").trim();
+    const rev=Array.isArray(a.review)?a.review:[];
+    const byChapter=new Map();
+    for(const r of rev){
+      const ck=chapterKeyOf(r&&r.topic_tag);
+      if(!ck)continue;
+      const g=byChapter.get(ck)||{label:String(r.topic_tag).trim(),correct:0,total:0};
+      g.total++;if(r.picked===r.answer)g.correct++;
+      byChapter.set(ck,g);
+    }
+    if(byChapter.size){
+      for(const [ck,g] of byChapter)
+        add(normalizeText(sec)+"|"+ck,(sec?sec+" • ":"")+g.label,g.correct,g.total);
+      continue;
+    }
+    const topic=String(a.topic_name||"").trim();
+    const ck=chapterKeyOf(topic);
+    const label=(sec?sec+" • ":"")+topic.replace(/\s*\([^)]*\)\s*$/,"");
+    const c=attemptCounts(a);
+    add(normalizeText(sec)+"|"+(ck||normalizeText(topic)),label,c.correct,c.total);
+  }
+  return [...rows.values()]
+    .map(r=>({k:r.k,n:r.n,p:r.total?Math.round(r.correct/r.total*100):0}))
+    .sort((x,y)=>x.p-y.p);
+}
 /* Compute pending mistakes by latest outcome per question:
    revising a mistake and answering it correctly clears it from Mistakes Pending. */
 function computeMistakes(attempts,visibleQs){
@@ -211,7 +289,7 @@ function computeMistakes(attempts,visibleQs){
   items.sort((a,b)=>(Date.parse(b.date||0)||0)-(Date.parse(a.date||0)||0));
   return items;
 }
-if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText};}
+if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance};}
 
 /* ---------------- local storage (IndexedDB) ---------------- */
 const idb={
@@ -779,7 +857,7 @@ function countUps(root){(root||document).querySelectorAll("[data-count]").forEac
 const pubName=id=>{const p=content.publications.find(x=>x.id===id);return p?p.name:"";};
 function prepPct(sectionName){
   const a=mine.attempts.filter(x=>x.section_name===sectionName);
-  return a.length?Math.round(a.reduce((n,x)=>n+(x.score_pct||0),0)/a.length):0;
+  return a.length?weightedScorePct(a):0;
 }
 function weekStrip(){
   const days=[];const todayKey=istTodayKey();
@@ -977,7 +1055,7 @@ function recommendedTopics(){
     if(!sec||(sec.kind!=="job"&&sec.kind!=="foundation"))continue;
     const qs=publishedQuestionsOf(t.id).length;if(!qs)continue;
     const atts=mine.attempts.filter(a=>a.section_name===sec.name&&a.topic_name===t.name);
-    const pct=atts.length?Math.round(atts.reduce((n,a)=>n+(a.score_pct||0),0)/atts.length):null;
+    const pct=atts.length?weightedScorePct(atts):null;
     rows.push({kind:"topic",t,sec,qs,pct});
   }
   rows.sort((a,b)=>{
@@ -1016,7 +1094,7 @@ function foundationCardHTML(){
 function recItemsCount(a,b){return Math.min(3,a.length)+Math.min(Math.max(0,3-a.length),b.length);}
 function homeHTML(){
   const wrong=wrongQuestions().length;
-  const acc=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/mine.attempts.length):0;
+  const acc=weightedAccuracy(mine.attempts);
   const doneToday=mine.attempts.some(a=>istDayKey(a.created_at||a.date)===istTodayKey());
   const pubTests=readyPublishedTests();
   const rec=recommendedTopics();
@@ -1282,8 +1360,8 @@ function historyHTML(){
   let h='<div class="page-head"><span class="page-ic">'+ic("history")+'</span><div><h2>'+t("analysis")+'</h2><p>'+L("आपके पिछले मॉक परीक्षण, हफ़्ते का अभ्यास और पूरा विवरण।","Your past mock tests, weekly practice and full review.","आपके पिछले mock tests, हफ़्ते की practice और पूरा review।")+'</p></div></div>';
   h+='<div class="sec-head" style="margin-top:4px"><h2>'+t("weekPractice")+'</h2></div>'+weekStrip();
   if(!mine.attempts.length)return h+'<div class="empty" style="margin-top:18px">'+emptyArt("history")+'<b>'+L("अभी कोई परीक्षण नहीं दिया है","No tests taken yet","अभी कोई test नहीं दिया है")+'</b><span>'+L("पहला मॉक परीक्षण होम से शुरू कीजिए — परिणाम और विश्लेषण यहाँ दिखेगा।","Start your first mock test from Home — result and analysis will appear here.","पहला mock test Home से शुरू कीजिए — result और analysis यहाँ दिखेगा।")+'</span></div>';
-  const totalQs=mine.attempts.reduce((n,a)=>n+((a.correct||0)+(a.wrong||0)),0);
-  const avgAcc=Math.round(mine.attempts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/mine.attempts.length);
+  const totalQs=questionsSolved(mine.attempts);
+  const avgAcc=weightedAccuracy(mine.attempts);
   const bestPct=Math.max(...mine.attempts.map(a=>a.score_pct||0));
   h+='<div class="prep-grid" style="margin-bottom:16px">'+
     '<div class="prep-card"><b class="prep-navy">'+mine.attempts.length+'</b><span>'+t("testsGiven")+'</span></div>'+
@@ -1292,12 +1370,7 @@ function historyHTML(){
     '<div class="prep-card"><b class="prep-navy">'+totalQs+'</b><span>'+t("questionsSolved")+'</span></div></div>';
   h+=trendChartSVG(mine.attempts);
   // subject-wise performance sorted weakest first
-  const byTopic={};
-  for(const a of mine.attempts){
-    const k=a.section_name+" • "+a.topic_name;
-    byTopic[k]=byTopic[k]||{n:0,sum:0};byTopic[k].n++;byTopic[k].sum+=a.score_pct||0;
-  }
-  const topicEntries=Object.entries(byTopic).map(([k,v])=>({k,n:v.n,p:Math.round(v.sum/v.n)})).sort((a,b)=>a.p-b.p);
+  const topicEntries=subjectPerformance(mine.attempts);
   h+='<div class="qcard perf-card" style="margin-bottom:16px"><h3>'+ic("chart")+" "+L("विषय प्रदर्शन (सबसे कमज़ोर पहले)","Subject Performance (Weakest First)","Subject Performance (सबसे कमज़ोर पहले)")+'</h3>'+
     topicEntries.map(t=>'<div style="margin-top:12px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(t.k)+'</b> <span class="muted small">('+t.n+(t.n===1?" "+L("परीक्षण)","test)","test)"):" "+L("परीक्षण)","tests)","tests)"))+'</span></span><b>'+t.p+'%</b></div>'+
       '<div class="progress"><i class="'+(t.p>=60?"bar-good":t.p>=40?"bar-mid":"bar-bad")+'" style="--w:'+t.p+'%"></i></div></div>').join("")+"</div>";
@@ -1351,7 +1424,7 @@ function mistakesHTML(){
 function settingsHTML(){
   const wrong=wrongQuestions().length;
   const openReps=isAdmin()?(adminData.reports||[]).filter(r=>(r.status||"open")==="open").length:0;
-  const acc=mine.attempts.length?Math.round(mine.attempts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/mine.attempts.length):0;
+  const acc=weightedAccuracy(mine.attempts);
   const dark=currentTheme()==="dark";
   const lang=currentLang();
   const langShort={bi:"Bilingual",hi:"हिन्दी",en:"English"}[lang]||"Bilingual";
@@ -1733,7 +1806,7 @@ function adminHTML(){
   const tests=allTests();
   const pubTests=tests.filter(t=>t.status==="published");
   const atts=adminData.allAttempts||[];
-  const avgAcc=atts.length?Math.round(atts.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:(a.score_pct||0)),0)/atts.length):0;
+  const avgAcc=weightedAccuracy(atts);
   const tabs=[
     ["overview",L("झलक","Overview","Overview")],
     ["workflow",L("कार्य-प्रवाह","Workflow","Workflow")+" ("+(qBySt.draft+qBySt.review+qBySt.approved)+")"],

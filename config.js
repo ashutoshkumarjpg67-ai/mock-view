@@ -11,5 +11,5 @@ window.APP_CONFIG = {
   SUPABASE_URL: "",
   SUPABASE_ANON_KEY: "",
   ALLOW_SIGNUP: true,
-  VERSION: "5.4.2"
+  VERSION: "5.4.3"
 };
