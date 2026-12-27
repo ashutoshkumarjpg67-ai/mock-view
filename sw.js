@@ -1,5 +1,5 @@
 // Service worker — bump VERSION on every deploy.
-const VERSION = "v19";
+const VERSION = "v20";
 const SHELL = "shell-" + VERSION;
 const ASSETS = ["./", "index.html", "styles.css?v=19", "app.js?v=19", "config.js?v=19",
                 "content-history.js?v=19", "manifest.webmanifest", "icon.svg"];

@@ -1892,3 +1892,51 @@ select#tsMode{white-space:normal;text-overflow:clip}
 .admit-row b{white-space:normal;overflow-wrap:break-word;text-align:right}
 .resume-main span{white-space:normal;overflow-wrap:break-word;line-height:1.4}
 .result-exam{white-space:normal;overflow-wrap:break-word;line-height:1.45}
+
+/* ===== v5.9 organised whole app (Ashutosh 27 Dec) ===== */
+/* Section heads with a plain-language sub-line: what is here, in what order */
+.org-head{align-items:flex-end}
+.org-head-main{min-width:0}
+.org-sub{margin:3px 0 0 15px;color:var(--text-secondary,var(--muted));font-size:.86rem;line-height:1.45}
+.org-head .chip{flex:none}
+/* Breadcrumbs: Home › Exams › Category › Exam › Subject */
+.crumbs{display:flex;align-items:center;gap:4px;flex-wrap:wrap;margin:2px 0 14px;font-size:.86rem}
+.crumb{border:0;background:transparent;color:var(--accent-blue,#2563EB);font:inherit;font-weight:700;
+  padding:6px 4px;cursor:pointer;border-radius:8px;white-space:normal;text-align:left}
+.crumb.cur{color:var(--text);cursor:default}
+.crumb-sep{color:var(--text-faint,#94a3b8);font-weight:800}
+/* Era groups (Ancient / Medieval / Modern / World) */
+.era-group{margin:0 0 22px}
+.era-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:20px 0 12px;
+  padding:12px 14px;border-radius:16px;border:1px solid var(--border);
+  background:var(--surface-muted,#eef2f8);scroll-margin-top:84px}
+.era-main{flex:1;min-width:180px}
+.era-main b{display:block;font-size:1.02rem;line-height:1.35}
+.era-main span{display:block;color:var(--text-secondary,var(--muted));font-size:.84rem;line-height:1.4;margin-top:2px}
+.era-head .chip{flex:none}
+.era-ancient{border-left:6px solid #D97706}
+.era-medieval{border-left:6px solid #7C3AED}
+.era-modern{border-left:6px solid #2563EB}
+.era-world{border-left:6px solid #16A36A}
+.era-other{border-left:6px solid #64748B}
+.era-chips{padding:2px 2px 10px}
+#qList .era-head{margin:16px 0 4px}
+/* Attempted badge on test cards */
+.done-badge{display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:.8rem;font-weight:800;
+  color:#15803D}
+html[data-theme="dark"] .done-badge{color:#4ADE80}
+.done-badge .ic{width:15px;height:15px}
+/* Empty subjects stay visible but clearly "coming soon" */
+.tile-empty{opacity:.72}
+.tile-empty .subject-ic{filter:grayscale(.6)}
+/* Sidebar groups (desktop) */
+.side-group{margin:16px 12px 6px;font-size:.72rem;font-weight:800;letter-spacing:.08em;
+  text-transform:uppercase;color:rgba(255,255,255,.55)}
+.side-group:first-child{margin-top:4px}
+/* Admin overview management groups */
+.admin-groups{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:560px){.admin-groups{grid-template-columns:1fr 1fr;gap:9px}}
+.admin-groups .practice-card{text-align:left}
+/* Topic chapter selector full width */
+.library-tools select#topicChapter{width:100%}
+@media(max-width:380px){.era-main{min-width:140px}.org-sub{font-size:.8rem}}
