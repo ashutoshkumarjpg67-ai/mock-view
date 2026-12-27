@@ -1741,8 +1741,8 @@ function renderTest(){
   const bm=mine.bookmarks.includes(q.id);
   const langTag=lang==="hi"?"हिं":lang==="en"?"EN":"Bi";
   $("#app").innerHTML='<div class="testbar"><div class="testbar-in">'+
-    '<div class="testbar-main"><div class="testbar-title">'+esc(sectionLabel(test.sectionName))+(test.testType&&TEST_TYPES[test.testType]?" — "+esc(testTypeLabel(test.testType)):" — "+L("मॉक परीक्षण","Mock Test","Mock Test"))+"</div>"+
-    '<div class="testbar-sub">'+esc(topicLabel(test.topicName))+" • "+answered+"/"+n+" "+t("answered")+" • "+(test.mode==="practice"?L("अभ्यास प्रकार","Practice Mode","Practice Mode"):L("परीक्षा प्रकार","Exam Mode","Exam Mode"))+"</div></div>"+
+    '<div class="testbar-main"><div class="testbar-title">'+esc(topicLabel(test.topicName))+"</div>"+
+    '<div class="testbar-sub">'+esc(sectionLabel(test.sectionName))+(test.testType&&TEST_TYPES[test.testType]?" • "+esc(testTypeLabel(test.testType)):"")+" • "+answered+"/"+n+" "+t("answered")+" • "+(test.mode==="practice"?L("अभ्यास प्रकार","Practice Mode","Practice Mode"):L("परीक्षा प्रकार","Exam Mode","Exam Mode"))+"</div></div>"+
     '<button class="lang-pill" data-act="cycle-lang" title="'+L("सवालों की भाषा बदलें","Switch question language","Switch question language")+" ("+esc(LANG_LABELS[lang])+')">'+langTag+"</button>"+
     '<div class="timer" id="timer">--:--</div>'+
     '<button class="flag-btn" data-act="exit-test" title="'+L("परीक्षण छोड़कर बाहर जाएँ — प्रगति सहेजी रहेगी","Exit test — progress is saved","Exit test — progress saved रहेगी")+'">'+ic("x")+"<span>"+L("बाहर","Exit","Exit")+"</span></button>"+
