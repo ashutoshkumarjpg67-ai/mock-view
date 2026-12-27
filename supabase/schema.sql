@@ -589,7 +589,9 @@ begin
     correct = v_correct,
     wrong = v_wrong,
     skipped = v_skipped,
-    score_pct = case when a.total > 0 then round(v_correct * 100.0 / a.total) else 0 end,
+    score_pct = case when a.total * a.marks_per_q > 0
+      then greatest(0, least(100, round((v_correct * a.marks_per_q - v_wrong * a.neg_mark) * 100.0 / (a.total * a.marks_per_q))))
+      else 0 end,
     marks = round((v_correct * a.marks_per_q - v_wrong * a.neg_mark)::numeric, 2),
     max_marks = round((a.total * a.marks_per_q)::numeric, 2),
     accuracy = case when v_correct + v_wrong > 0

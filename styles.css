@@ -1863,7 +1863,7 @@ tbody tr{transition:background-color .15s}
 @media(min-width:1024px){.palette-toggle{display:none}.palette-drawer{display:block}}
 @keyframes sheetUp{from{transform:translateY(14px);opacity:.4}to{transform:none;opacity:1}}
 .pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:16px 0;font-weight:700}
-.prep-card small{margin-left:4px}
+.prep-card small{margin-left:4px;letter-spacing:0}
 select#tsMode{white-space:normal;text-overflow:clip}
 .tab-bar{overflow-x:auto;scrollbar-width:none}.tab-btn{min-height:44px;white-space:nowrap}
 .iconbtn,.avatar{min-width:44px;min-height:44px}

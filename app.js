@@ -175,10 +175,12 @@ function scoreTest(questions,answers,negMark,marksPerQ){
   });
   const total=questions.length;
   const attempted=correct+wrong;
-  const mpq=marksPerQ||1;const marks=Math.round((correct*mpq-wrong*(negMark||0))*100)/100;
-  return {total,correct,wrong,skipped,marks,maxMarks:total*mpq,negMark:negMark||0,marksPerQ:mpq,
+  const mpq=marksPerQ||1;
+  const marks=Math.round((correct*mpq-wrong*(negMark||0))*100)/100;
+  const maxMarks=Math.round(total*mpq*100)/100;
+  return {total,correct,wrong,skipped,marks,maxMarks,negMark:negMark||0,marksPerQ:mpq,
     accuracy:attempted?Math.round(correct/attempted*100):0,
-    scorePct:total?Math.round(correct/total*100):0,review};
+    scorePct:maxMarks>0?Math.max(0,Math.min(100,Math.round(marks/maxMarks*100))):0,review};
 }
 /* Attempt statistics — always derived from the review rows when present,
    so a stale correct/wrong field can never undercount answered questions.
@@ -192,27 +194,43 @@ function attemptCounts(a){
     for(const r of rev){
       if(r&&r.picked!=null&&r.picked>=0){answered++;if(r.picked===r.answer)correct++;}
     }
-    return {correct,wrong:answered-correct,answered,total:rev.length};
+    return {correct,wrong:answered-correct,answered,skipped:Math.max(0,rev.length-answered),total:rev.length};
   }
   const correct=a&&a.correct||0,wrong=a&&a.wrong||0;
   const total=(a&&a.total)||(correct+wrong+((a&&a.skipped)||0));
-  return {correct,wrong,answered:correct+wrong,total};
+  const answered=correct+wrong;
+  return {correct,wrong,answered,skipped:Math.max(0,total-answered),total};
+}
+function attemptAccuracy(a){
+  const c=attemptCounts(a);
+  return c.answered?Math.round(c.correct/c.answered*100):0;
+}
+function attemptScore(a){
+  const c=attemptCounts(a);
+  const mpq=Number(a&&a.marks_per_q)||1;
+  const neg=Number(a&&a.neg_mark)||0;
+  const maxMarks=(a&&a.max_marks!=null&&Number(a.max_marks)>0)
+    ? Math.round(Number(a.max_marks)*100)/100
+    : Math.round(c.total*mpq*100)/100;
+  const marks=(a&&a.marks!=null&&Number.isFinite(Number(a.marks)))
+    ? Math.round(Number(a.marks)*100)/100
+    : Math.round((c.correct*mpq-c.wrong*neg)*100)/100;
+  const pct=maxMarks>0?Math.max(0,Math.min(100,Math.round(marks/maxMarks*100))):0;
+  return {marks,maxMarks,pct,correct:c.correct,wrong:c.wrong,skipped:c.skipped,answered:c.answered,total:c.total};
 }
 function weightedAccuracy(attempts){
   let correct=0,answered=0;
   for(const a of attempts||[]){const c=attemptCounts(a);correct+=c.correct;answered+=c.answered;}
-  if(answered)return Math.round(correct/answered*100);
-  const list=(attempts||[]).filter(a=>a&&(a.accuracy!=null||a.score_pct!=null));
-  return list.length?Math.round(list.reduce((n,a)=>n+(a.accuracy!=null?a.accuracy:a.score_pct),0)/list.length):0;
+  return answered?Math.round(correct/answered*100):0;
 }
 function questionsSolved(attempts){
   return (attempts||[]).reduce((n,a)=>n+attemptCounts(a).answered,0);
 }
-/* Score percent weighted by test size (correct / total questions). */
+/* Score percent weighted by canonical marks / maxMarks across attempts. */
 function weightedScorePct(attempts){
-  let correct=0,total=0;
-  for(const a of attempts||[]){const c=attemptCounts(a);correct+=c.correct;total+=c.total;}
-  return total?Math.round(correct/total*100):0;
+  let marks=0,maxMarks=0;
+  for(const a of attempts||[]){const s=attemptScore(a);marks+=s.marks;maxMarks+=s.maxMarks;}
+  return maxMarks>0?Math.max(0,Math.min(100,Math.round(marks/maxMarks*100))):0;
 }
 /* Subject performance, one row per chapter/subject. The same chapter can
    arrive under different names — mock-test title ("History 02 — सिंधु घाटी
@@ -289,7 +307,7 @@ function computeMistakes(attempts,visibleQs){
   items.sort((a,b)=>(Date.parse(b.date||0)||0)-(Date.parse(a.date||0)||0));
   return items;
 }
-if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance,attemptWrongQuestions};}
+if(typeof module!=="undefined"&&module.exports){module.exports={parseImport,scoreTest,computeMistakes,qDisplay,isPublishedQ,esc,fmtTime,normalizeText,attemptCounts,attemptAccuracy,attemptScore,weightedAccuracy,questionsSolved,weightedScorePct,subjectPerformance,attemptWrongQuestions,testDisplayTitle,attemptMatchesTest,sortChapterOrder,qty};}
 
 /* ---------------- local storage (IndexedDB) ---------------- */
 const idb={
@@ -323,6 +341,7 @@ const sectionById=id=>content.sections.find(s=>s.id===id);
 const topicById=id=>content.topics.find(t=>t.id===id);
 const topicsOf=sid=>content.topics.filter(t=>t.section_id===sid);
 const visibleQuestions=()=>isAdmin()?content.questions:content.questions.filter(isPublishedQ);
+const visibleBookmarkedQuestions=()=>visibleQuestions().filter(q=>mine.bookmarks.includes(q.id));
 const publishedQuestionsOf=tid=>content.questions.filter(q=>q.topic_id===tid&&isPublishedQ(q));
 const questionsOf=tid=>isAdmin()?content.questions.filter(q=>q.topic_id===tid):publishedQuestionsOf(tid);
 const sectionQCount=sid=>topicsOf(sid).reduce((n,t)=>n+questionsOf(t.id).length,0);
@@ -366,7 +385,7 @@ const UI_STRINGS={
  pastAttempts:["पिछले प्रयास","Past Attempts","पिछले प्रयास"],
  accuracy:["सटीकता","Accuracy","Accuracy"],testsGiven:["दिए गए परीक्षण","Tests Given","Tests Given"],
  mistakesPending:["बाकी गलतियाँ","Mistakes Pending","Mistakes Pending"],streak:["लगातार दिन","Streak","Streak"],
- days:["दिन","Days","Days"],startNow:["अभी शुरू करें","Start Now","Start Now"],
+ day:["दिन","Day","Day"],days:["दिन","Days","Days"],startNow:["अभी शुरू करें","Start Now","Start Now"],
  browseCat:["श्रेणियाँ देखिए","Browse Categories","Browse Categories"],
  startTest:["परीक्षण शुरू करें","Start Test","Start Test"],seeAll:["सभी देखें","See All","See All"],
  viewAll:["सभी देखें","View All","View All"],hello:["नमस्ते","Hello","नमस्ते"],
@@ -424,6 +443,10 @@ function t(k){const e=UI_STRINGS[k];if(!e)return k;const l=currentLang();return 
 /* Inline 3-mode string: L(hindi, english, bilingual). Bilingual rule:
    Hindi headings/body, English nav/buttons/labels. */
 function L(hi,en,bi){const l=currentLang();return l==="hi"?hi:l==="en"?en:(bi!=null?bi:hi);}
+function qty(n,hi,enOne,enMany,biOne,biMany){
+  const one=Number(n)===1;
+  return n+" "+L(hi,one?enOne:enMany,one?(biOne||enOne):(biMany||enMany));
+}
 function subjectLabel(n){if(currentLang()!=="hi")return n;return {Maths:"गणित",Reasoning:"तर्कशक्ति",English:"अंग्रेज़ी","General Studies":"सामान्य अध्ययन",Hindi:"हिन्दी",History:"इतिहास","GK / GS":"सामान्य ज्ञान"}[n]||n;}
 function sectionLabel(name){if(currentLang()==="hi"&&name==="Foundation")return "नींव";return name||"";}
 function topicLabel(name){if(!name)return "";const m=String(name).match(/^(History|Maths|Reasoning|English|Hindi|General Studies)(\b.*)$/);return m?subjectLabel(m[1])+m[2]:name;}
@@ -453,10 +476,29 @@ function eraOfChapter(n){return n==null?null:HISTORY_ERAS.find(e=>n>=e.from&&n<=
 function eraOfTest(mt){return eraOfChapter(chapterNoOf(mt&&mt.title));}
 function testOrderKey(mt){const n=chapterNoOf(mt&&mt.title);return n==null?9999:n;}
 function sortChapterOrder(tests){return tests.slice().sort((a,b)=>testOrderKey(a)-testOrderKey(b)||String(a.title).localeCompare(String(b.title)));}
+function testDisplayTitle(mt){
+  if(!mt)return "";
+  return mt.title+(mt.pyq_year?" ("+mt.pyq_year+")":"");
+}
+function attemptMatchesTest(a,mt){
+  if(!a||!mt)return false;
+  if(a.test_id&&mt.id)return a.test_id===mt.id;
+  const full=testDisplayTitle(mt);
+  if(a.topic_name===mt.title||a.topic_name===full)return true;
+  if(a.topic_name&&mt.title){
+    const normA=normalizeText(String(a.topic_name).replace(/\s*\(\d{4}\)\s*$/,""));
+    const normM=normalizeText(mt.title);
+    if(normA&&normA===normM)return true;
+  }
+  return false;
+}
+function attemptsForTest(mt,attempts){
+  return (attempts||mine.attempts||[]).filter(a=>attemptMatchesTest(a,mt));
+}
 function attemptStatsForTest(mt){
-  const atts=mine.attempts.filter(a=>a.topic_name===mt.title);
+  const atts=attemptsForTest(mt);
   if(!atts.length)return null;
-  return {n:atts.length,best:Math.max(...atts.map(a=>a.score_pct||0))};
+  return {n:atts.length,best:Math.max(...atts.map(a=>attemptScore(a).pct))};
 }
 /* Group a test list by History era (book order inside each era).
    Non-History tests keep their own group at the end. Nothing is hidden:
@@ -473,10 +515,10 @@ function groupedTestsHTML(tests,cardFn){
     const done=g.items.filter(mt=>attemptStatsForTest(mt)).length;
     const head=g.era
       ?'<div class="era-head era-'+g.era.key+'"><div class="era-main"><b>'+esc(eraLabel(g.era))+'</b><span>'+esc(eraSub(g.era))+"</span></div>"+
-       '<span class="chip chip-accent">'+g.items.length+" "+t("tests")+" • "+qs+" "+t("questions")+"</span>"+
+       '<span class="chip chip-accent">'+qty(g.items.length,"परीक्षण","Test","Tests")+" • "+qty(qs,"सवाल","Question","Questions")+"</span>"+
        (done?'<span class="chip green">'+done+"/"+g.items.length+" "+L("दिए हुए","attempted","attempted")+"</span>":"")+"</div>"
       :'<div class="era-head era-other"><div class="era-main"><b>'+L("अन्य परीक्षण","Other Tests","Other Tests")+"</b></div>"+
-       '<span class="chip chip-accent">'+g.items.length+" "+t("tests")+" • "+qs+" "+t("questions")+"</span></div>";
+       '<span class="chip chip-accent">'+qty(g.items.length,"परीक्षण","Test","Tests")+" • "+qty(qs,"सवाल","Question","Questions")+"</span></div>";
     return '<section class="era-group">'+head+'<div class="list">'+g.items.map(cardFn).join("")+"</div></section>";
   }).join("");
 }
@@ -1082,7 +1124,7 @@ function shell(inner,nav){
     '<button class="iconbtn light" data-act="logout" aria-label="'+t("signOut")+'">'+ic("logout")+"</button></div></aside>"+
     '<div class="topbar"><div class="topbar-in"><img src="icon.svg" alt="">'+
     '<div class="topbar-t"><div class="t">'+esc(CFG.APP_NAME||"Mock View")+'</div>'+
-    '<div class="s">'+(CLOUD?t("tagline"):t("localMode")+" • "+(readyPublishedTests().length?readyPublishedTests().length+" "+L("परीक्षण तैयार हैं","tests ready","tests तैयार हैं"):L("परीक्षण जल्द आ रहे हैं","Tests coming soon","Tests जल्द आ रहे हैं")))+"</div></div>"+
+    '<div class="s">'+(CLOUD?t("tagline"):t("localMode")+" • "+(readyPublishedTests().length?qty(readyPublishedTests().length,"परीक्षण तैयार हैं","test ready","tests ready","test तैयार है","tests तैयार हैं"):L("परीक्षण जल्द आ रहे हैं","Tests coming soon","Tests जल्द आ रहे हैं")))+"</div></div>"+
     '<div class="sp"></div>'+
     (admin?'<button class="iconbtn" data-act="nav" data-v="admin" aria-label="'+t("adminPanel")+'">'+ic("settings")+(openReps?'<i class="dot"></i>':"")+"</button>":"")+
     (deferredInstall?'<button class="iconbtn" data-act="install" aria-label="'+t("installApp")+'">'+ic("download")+"</button>":"")+
@@ -1126,16 +1168,16 @@ function startBanner(){
 }
 /* ---------------- home ---------------- */
 function sectionCard(s,i){
-  const topics=topicsOf(s.id).length,qs=sectionQCount(s.id),pct=prepPct(s.name);
+  const topics=topicsOf(s.id).length,qs=isAdmin()?sectionQCount(s.id):sectionPublishedQCount(s.id),pct=prepPct(s.name);
   const tCnt=testsOfSection(s.id).length;
   const meta=sectionMeta(s);
   return '<button class="card exam-card '+meta.cls+'" style="--i:'+(i||0)+'" data-act="open-section" data-id="'+s.id+'">'+
     '<span class="exam-ic">'+ic(meta.icon)+'</span>'+
     '<span class="exam-main"><b>'+esc(s.name)+"</b>"+
     '<span class="exam-sub">'+(s.kind==="foundation"?t("foundSub"):(sectionById(s.parent_id)?esc(sectionById(s.parent_id).name)+" • ":"")+t("subjectWise"))+"</span>"+
-    '<span class="meta"><span class="chip">'+topics+" "+t("subjects")+'</span>'+
-    (tCnt?'<span class="chip chip-accent">'+tCnt+" "+t("tests")+'</span>':"")+
-    (qs?'<span class="chip chip-accent">'+qs+" "+t("questions")+'</span>':(!tCnt?'<span class="chip">'+t("testsComingSoon")+'</span>':""))+"</span></span>"+
+    '<span class="meta"><span class="chip">'+qty(topics,"विषय","Subject","Subjects")+'</span>'+
+    (tCnt?'<span class="chip chip-accent">'+qty(tCnt,"परीक्षण","Test","Tests")+'</span>':"")+
+    (qs?'<span class="chip chip-accent">'+qty(qs,"सवाल","Question","Questions")+'</span>':(!tCnt?'<span class="chip">'+t("testsComingSoon")+'</span>':""))+"</span></span>"+
     (pct?'<span class="ring" style="--p:'+pct+'"><span>'+pct+'%</span></span>':'<span class="exam-go">'+ic("chevR")+'</span>')+
     "</button>";
 }
@@ -1149,7 +1191,7 @@ function subjectTiles(){
     rows.map((r,i)=>{const meta=SUBJECT_META[r.n]||{icon:"book",cls:"sb-gk"};
       return '<button class="subject-tile '+meta.cls+(r.qs?"":" tile-empty")+'" style="--i:'+i+'" data-act="subject-tile" data-name="'+esc(r.n)+'">'+
         '<span class="subject-ic">'+ic(meta.icon)+'</span><b>'+esc(subjectLabel(r.n))+'</b><span>'+
-        (r.qs?r.qs+" "+t("questionsReady"):t("testsComingSoon"))+'</span></button>';}).join("")+"</div>";
+        (r.qs?qty(r.qs,"सवाल तैयार","question ready","questions ready"):t("testsComingSoon"))+'</span></button>';}).join("")+"</div>";
 }
 
 function streakDays(){
@@ -1193,8 +1235,8 @@ function mockTestCard(mt){
   const era=eraOfTest(mt);
   const st=attemptStatsForTest(mt);
   return '<div class="list-item rec-item"><span class="exam-ic sm '+meta.cls+'">'+ic(meta.icon)+'</span>'+
-    '<span class="attempt-main"><b>'+esc(mt.title)+(mt.pyq_year?" ("+mt.pyq_year+")":"")+'</b>'+
-    '<span>'+esc(sec?sec.name+" • ":"")+(era?esc(eraLabel(era))+" • ":"")+esc(testTypeLabel(mt.test_type))+" • "+qCnt+" "+t("questions")+" • "+mt.duration_mins+" "+L("मिनट","min","min")+" • +"+mt.marks_per_q+(mt.neg_mark?"/-"+mt.neg_mark:"")+'</span>'+
+    '<span class="attempt-main"><b>'+esc(testDisplayTitle(mt))+'</b>'+
+    '<span>'+esc(sec?sec.name+" • ":"")+(era?esc(eraLabel(era))+" • ":"")+esc(testTypeLabel(mt.test_type))+" • "+qty(qCnt,"सवाल","Question","Questions")+" • "+mt.duration_mins+" "+L("मिनट","min","min")+" • +"+mt.marks_per_q+(mt.neg_mark?"/-"+mt.neg_mark:"")+'</span>'+
     (st?'<span class="done-badge">'+ic("check")+" "+L("दिया हुआ","Attempted","Attempted")+" • "+L("सबसे अच्छा","Best","Best")+" "+st.best+"%</span>":"")+'</span>'+
     '<button class="btn btn-primary sm" data-act="start-test" data-id="'+mt.id+'">'+(st?L("फिर दें","Retry","Retry"):t("startTest"))+'</button></div>';
 }
@@ -1209,18 +1251,19 @@ function foundationCardHTML(){
     '<span>'+t("foundSub")+'</span>'+
     '<span class="foundation-chips">'+topics.map(x=>{const n=publishedQuestionsOf(x.id).length;
       return "<i>"+esc(subjectLabel(x.name))+(n?" • "+n:"")+"</i>";}).join("")+"</span>"+
-    '<span class="foundation-meta">'+(qs?qs+" "+t("questionsReady"):L("सवाल जल्द आएँगे — ढाँचा तैयार है","Questions coming soon — structure is ready","Questions जल्द आएँगे — structure तैयार है"))+"</span></span>"+
+    '<span class="foundation-meta">'+(qs?qty(qs,"सवाल तैयार","question ready","questions ready"):L("सवाल जल्द आएँगे — ढाँचा तैयार है","Questions coming soon — structure is ready","Questions जल्द आएँगे — structure तैयार है"))+"</span></span>"+
     '<span class="foundation-cta">'+t("foundBtn")+" "+ic("chevR")+'</span></button>';
 }
 function recItemsCount(a,b){return Math.min(3,a.length)+Math.min(Math.max(0,3-a.length),b.length);}
 function homeHTML(){
   const wrong=wrongQuestions().length;
   const acc=weightedAccuracy(mine.attempts);
+  const streak=streakDays();
   const doneToday=mine.attempts.some(a=>istDayKey(a.created_at||a.date)===istTodayKey());
-  const pubTests=readyPublishedTests();
+  const pubTests=sortChapterOrder(readyPublishedTests());
   const rec=recommendedTopics();
-  const doneTitles=new Set(mine.attempts.map(a=>a.topic_name));
-  const featTest=pubTests.find(mt=>mt.is_featured&&!doneTitles.has(mt.title))||pubTests.find(mt=>!doneTitles.has(mt.title))||pubTests[0]||null;
+  const isTestDone=mt=>mine.attempts.some(a=>attemptMatchesTest(a,mt));
+  const featTest=pubTests.find(mt=>mt.is_featured&&!isTestDone(mt))||pubTests.find(mt=>!isTestDone(mt))||pubTests[0]||null;
   const feat=!featTest?(rec[0]||null):null;
   let h="";
   if(resumeSnap)h+='<div class="resume-card vf"><div class="resume-ic">'+ic("play")+'</div><div class="resume-main"><b>'+t("resumeTitle")+'</b>'+
@@ -1236,11 +1279,11 @@ function homeHTML(){
     "<p>"+(doneToday?t("goalDone"):t("goalTodo"))+"</p>";
   if(featTest){
     const fsec=sectionById(featTest.section_id);
-    h+="<p class='hero-feat'>"+esc(featTest.title)+" • "+esc(fsec?fsec.name+" • ":"")+testQuestions(featTest).length+" "+t("questions")+" • "+featTest.duration_mins+" "+L("मिनट","min","min")+"</p>"+
+    h+="<p class='hero-feat'>"+esc(testDisplayTitle(featTest))+" • "+esc(fsec?fsec.name+" • ":"")+qty(testQuestions(featTest).length,"सवाल","Question","Questions")+" • "+featTest.duration_mins+" "+L("मिनट","min","min")+"</p>"+
       '<div class="hero-cta"><button class="btn btn-accent" data-act="start-test" data-id="'+featTest.id+'">'+t("startNow")+" "+ic("chevR")+'</button>'+
       '<button class="btn btn-hero-ghost" data-act="open-section" data-id="foundation">'+ic("layers")+" "+t("foundation")+"</button></div>";
   }else if(feat){
-    h+="<p class='hero-feat'>"+esc(feat.sec.name)+" • "+esc(feat.t.name)+" • "+feat.qs+" "+t("questionsReady")+
+    h+="<p class='hero-feat'>"+esc(feat.sec.name)+" • "+esc(feat.t.name)+" • "+qty(feat.qs,"सवाल तैयार","question ready","questions ready")+
       (feat.pct!=null?" • "+t("yourScore")+" "+feat.pct+"% — "+L("इसे बेहतर करो","improve it","इसे बेहतर करो"):"")+"</p>"+
       '<div class="hero-cta"><button class="btn btn-accent" data-act="start-setup" data-id="'+feat.sec.id+'" data-topic="'+feat.t.id+'">'+t("startNow")+" "+ic("chevR")+'</button>'+
       '<button class="btn btn-hero-ghost" data-act="open-section" data-id="foundation">'+ic("layers")+" "+t("foundation")+"</button></div>";
@@ -1261,15 +1304,15 @@ function homeHTML(){
     '<div class="prep-card"><b class="'+(acc>=60?"prep-good":"prep-navy")+'" data-count="'+acc+'" data-suffix="%">'+acc+'%</b><span>'+t("accuracy")+'</span></div>'+
     '<div class="prep-card"><b class="prep-navy" data-count="'+mine.attempts.length+'">'+mine.attempts.length+'</b><span>'+t("testsGiven")+'</span></div>'+
     '<button class="prep-card" data-act="open-mistakes"><b class="prep-navy" data-count="'+wrong+'">'+wrong+'</b><span>'+t("mistakesPending")+'</span></button>'+
-    '<div class="prep-card"><b class="prep-navy">'+streakDays()+' <small>'+t("days")+'</small></b><span>'+t("streak")+'</span></div></div>';
-  const nextTests=sortChapterOrder(pubTests).filter(mt=>!doneTitles.has(mt.title));
-  const recTests=(nextTests.length?nextTests:sortChapterOrder(pubTests)).slice(0,3);
+    '<div class="prep-card"><b class="prep-navy"><span data-count="'+streak+'">'+streak+'</span> <small>'+(streak===1?t("day"):t("days"))+'</small></b><span>'+t("streak")+'</span></div></div>';
+  const nextTests=pubTests.filter(mt=>!isTestDone(mt));
+  const recTests=(nextTests.length?nextTests:pubTests).slice(0,3);
   const recItems=[
     ...recTests.map(mt=>mockTestCard(mt)),
     ...rec.slice(0,Math.max(0,3-recTests.length)).map(r=>{
       const meta=sectionMeta(r.sec);
       return '<div class="list-item rec-item"><span class="exam-ic sm '+meta.cls+'">'+ic(meta.icon)+"</span>"+
-        '<span class="attempt-main"><b>'+esc(r.sec.name)+'</b><span>'+esc(r.t.name)+" • "+r.qs+" "+t("questions")+
+        '<span class="attempt-main"><b>'+esc(r.sec.name)+'</b><span>'+esc(r.t.name)+" • "+qty(r.qs,"सवाल","Question","Questions")+
         (r.pct!=null?" • "+t("yourScore")+" "+r.pct+"%":"")+'</span></span>'+
         '<button class="btn btn-primary sm" data-act="start-setup" data-id="'+r.sec.id+'" data-topic="'+r.t.id+'">'+t("startTest")+'</button></div>';
     })
@@ -1294,31 +1337,35 @@ function homeHTML(){
 
 function attemptItem(a){
   const d=new Date(a.created_at||a.date);
-  const pct=a.score_pct||0;
+  const sc=attemptScore(a);
+  const pct=sc.pct;
+  const marksLine=sc.marks+"/"+sc.maxMarks+" "+L("अंक","marks","marks")+
+    (sc.marks!==sc.correct||sc.maxMarks!==sc.total?" ("+sc.correct+"/"+sc.total+" "+t("correct")+")":"");
   return '<button class="list-item attempt-item" data-act="open-attempt" data-id="'+a.id+'">'+
     '<span class="ring ring-sm '+(pct>=60?"ring-good":pct>=40?"ring-mid":"ring-bad")+'" style="--p:'+pct+'"><span>'+pct+'%</span></span>'+
     '<span class="attempt-main"><b>'+esc(a.section_name)+'</b><span>'+esc(a.topic_name)+" • "+
     d.toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric",timeZone:"Asia/Kolkata"})+" • "+
-    a.correct+"/"+a.total+" "+t("correct")+" • "+fmtTime(a.time_sec||0)+"</span></span>"+
+    marksLine+" • "+fmtTime(a.time_sec||0)+"</span></span>"+
     '<span class="exam-chev">'+ic("chevR")+'</span></button>';
 }
 function categoryCard(c,i){
   const meta=catMeta(c.name),exams=examsOf(c.id);
-  const qs=exams.reduce((n,e)=>n+sectionQCount(e.id),0);
+  const qs=exams.reduce((n,e)=>n+sectionPublishedQCount(e.id),0);
   const names=exams.slice(0,3).map(e=>e.name.replace(/^SSC /,""));
   return '<button class="category-card '+meta.cls+'" style="--i:'+(i||0)+'" data-act="open-category" data-id="'+c.id+'" data-name="'+esc(c.name.toLowerCase())+'">'+
-    '<span class="cat-top"><span class="exam-ic">'+ic(meta.icon)+'</span><span class="cat-count">'+exams.length+" "+t("examTypes")+'</span></span><b>'+esc(c.name)+'</b>'+
+    '<span class="cat-top"><span class="exam-ic">'+ic(meta.icon)+'</span><span class="cat-count">'+qty(exams.length,"परीक्षा प्रकार","exam type","exam types")+'</span></span><b>'+esc(c.name)+'</b>'+
     '<span class="cat-names">'+names.map(n=>"<i>"+esc(n)+"</i>").join("")+(exams.length>3?"<i>+"+(exams.length-3)+"</i>":"")+"</span>"+
-    "<span>"+(qs?qs+" "+t("questionsReady"):t("testsComingSoon"))+'</span></button>';
+    "<span>"+(qs?qty(qs,"सवाल तैयार","question ready","questions ready"):t("testsComingSoon"))+'</span></button>';
 }
 function categoryHTML(id){
   const c=sectionById(id);if(!c||c.kind!=="category"){view={name:"exams"};return examsHTML();}
   const meta=catMeta(c.name),exams=examsOf(id);
+  const totalQs=exams.reduce((n,e)=>n+(isAdmin()?sectionQCount(e.id):sectionPublishedQCount(e.id)),0);
   let h=breadcrumb([{label:t("home"),act:"nav",v:"home"},{label:t("exams"),act:"nav",v:"exams"},{label:c.name}])+
     '<div class="section-hero '+meta.cls+'"><span class="section-ic">'+ic(meta.icon)+'</span>'+
     '<div class="section-hero-main"><h2>'+esc(c.name)+"</h2><p>"+L("अभ्यास शुरू करने के लिए अपनी परीक्षा चुनिए।","Choose your exam to start practice.","Practice शुरू करने के लिए अपना exam चुनिए।")+"</p>"+
-    '<div class="meta"><span class="chip chip-light">'+exams.length+" "+t("exams")+'</span>'+
-    '<span class="chip chip-light">'+exams.reduce((n,e)=>n+sectionQCount(e.id),0)+" "+t("questions")+'</span></div></div></div>';
+    '<div class="meta"><span class="chip chip-light">'+qty(exams.length,"परीक्षा","Exam","Exams")+'</span>'+
+    '<span class="chip chip-light">'+qty(totalQs,"सवाल","Question","Questions")+'</span></div></div></div>';
   h+=secHead(t("exams"),L("परीक्षा चुनिए, फिर विषय और परीक्षण","Pick an exam, then subject and tests","Exam चुनिए, फिर subject और tests"),
      (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-job" data-parent="'+id+'">'+ic("plus")+" "+L("परीक्षा जोड़ें","Add Exam","Add Exam")+"</button>":""));
   h+=exams.length?'<div class="jobstrip">'+exams.map((e,i)=>sectionCard(e,i)).join("")+"</div>"
@@ -1335,28 +1382,29 @@ function examsHTML(){
 }
 function practiceHTML(){
   const wrong=wrongQuestions().length;
-  const bm=mine.bookmarks.length;
+  const bm=visibleBookmarkedQuestions().length;
   const pubTests=readyPublishedTests();
   let h='<div class="page-head"><span class="page-ic">'+ic("zap")+'</span><div><h2>'+t("practice")+'</h2><p>'+L("दोहराव, बुकमार्क और विषय अनुसार अभ्यास।","Revision, bookmarks and subject-wise practice.","Revision, bookmarks और subject-wise practice।")+'</p></div></div>';
   h+=secHead(L("दोहराव","Revision","Revision"),L("गलतियाँ और बुकमार्क — पहले यही साफ़ करो","Mistakes and bookmarks — clear these first","Mistakes और bookmarks — पहले यही साफ़ करो"));
   h+='<div class="practice-grid">'+
-    '<button class="practice-card" data-act="open-mistakes"><span class="stat-ic st-3">'+ic("note")+'</span><b>'+t("mistakesCopy")+'</b><span>'+(wrong?wrong+" "+L("गलत सवाल दोहराव के लिए","mistakes to revise","गलत सवाल revision के लिए"):L("अभी कोई गलत सवाल नहीं है","No mistakes yet","अभी कोई गलत सवाल नहीं है"))+'</span></button>'+
-    '<button class="practice-card" data-act="nav" data-v="bookmarks"><span class="stat-ic st-2">'+ic("bookmark")+'</span><b>'+t("bookmarks")+'</b><span>'+bm+" "+t("savedQuestions")+'</span></button></div>';
+    '<button class="practice-card" data-act="open-mistakes"><span class="stat-ic st-3">'+ic("note")+'</span><b>'+t("mistakesCopy")+'</b><span>'+(wrong?qty(wrong,"गलत सवाल दोहराव के लिए","mistake to revise","mistakes to revise","गलत सवाल revision के लिए","गलत सवाल revision के लिए"):L("अभी कोई गलत सवाल नहीं है","No mistakes yet","अभी कोई गलत सवाल नहीं है"))+'</span></button>'+
+    '<button class="practice-card" data-act="nav" data-v="bookmarks"><span class="stat-ic st-2">'+ic("bookmark")+'</span><b>'+t("bookmarks")+'</b><span>'+qty(bm,"बचाए हुए सवाल","saved question","saved questions")+'</span></button></div>';
   if(pubTests.length){
     let filtered=practiceTypeFilter==="all"?pubTests.slice():pubTests.filter(t=>t.test_type===practiceTypeFilter);
     if(practiceEraFilter!=="all")filtered=filtered.filter(t=>{const e=eraOfTest(t);return e&&e.key===practiceEraFilter;});
     if(practiceSearch)filtered=filtered.filter(t=>{const e=eraOfTest(t);
       return normalizeText(t.title+" "+(sectionById(t.section_id)||{}).name+" "+(e?e.hi+" "+e.en:"")).includes(normalizeText(practiceSearch));});
-    if(practiceAttemptFilter==="attempted")filtered=filtered.filter(t=>mine.attempts.some(a=>a.topic_name===t.title));
-    if(practiceAttemptFilter==="fresh")filtered=filtered.filter(t=>!mine.attempts.some(a=>a.topic_name===t.title));
+    if(practiceAttemptFilter==="attempted")filtered=filtered.filter(t=>!!attemptStatsForTest(t));
+    if(practiceAttemptFilter==="fresh")filtered=filtered.filter(t=>!attemptStatsForTest(t));
     if(practiceSort==="questions")filtered.sort((a,b)=>testQuestions(b).length-testQuestions(a).length);
     else if(practiceSort==="duration")filtered.sort((a,b)=>(a.duration_mins||0)-(b.duration_mins||0));
     else if(practiceSort==="title")filtered.sort((a,b)=>String(a.title).localeCompare(String(b.title)));
     else filtered=sortChapterOrder(filtered);
     const grouped=practiceSort==="chapter"&&practiceEraFilter==="all"&&!practiceSearch;
+    const countChip=filtered.length===pubTests.length?qty(pubTests.length,"परीक्षण","Test","Tests"):filtered.length+" / "+qty(pubTests.length,"परीक्षण","Test","Tests");
     h+=secHead(testsHeading(pubTests,false),
       L("काल अनुसार क्रम में — प्राचीन, मध्यकालीन, आधुनिक, फिर विश्व इतिहास","Grouped by era — Ancient, Medieval, Modern, then World","Era अनुसार क्रम में — Ancient, Medieval, Modern, फिर World"),
-      '<span class="chip chip-accent">'+filtered.length+" / "+pubTests.length+" "+t("tests")+"</span>")+
+      '<span class="chip chip-accent">'+countChip+"</span>")+
       eraFilterChips(pubTests,practiceEraFilter,"practice-era")+
       '<div class="chips-row" style="padding:2px 2px 10px">'+
       [["all",t("all")+" ("+pubTests.length+")"],...Object.entries(TEST_TYPES).filter(([k])=>pubTests.some(t=>t.test_type===k))].map(([k,lb])=>
@@ -1378,8 +1426,8 @@ function sectionTestCard(mt,meta){
   const qCnt=testQuestions(mt).length;
   const st=attemptStatsForTest(mt);
   return '<div class="list-item rec-item"><span class="exam-ic sm '+meta.cls+'">'+ic(mt.test_type==="pyq"?"calendar":"target")+'</span>'+
-    '<span class="attempt-main"><b>'+esc(mt.title)+(mt.pyq_year?" ("+mt.pyq_year+")":"")+'</b>'+
-    '<span>'+esc(TEST_TYPES[mt.test_type]||t("tests"))+" • "+qCnt+" "+t("questions")+" • "+mt.duration_mins+" "+L("मिनट","min","min")+" • +"+mt.marks_per_q+(mt.neg_mark?"/-"+mt.neg_mark:"")+
+    '<span class="attempt-main"><b>'+esc(testDisplayTitle(mt))+'</b>'+
+    '<span>'+esc(testTypeLabel(mt.test_type))+" • "+qty(qCnt,"सवाल","Question","Questions")+" • "+mt.duration_mins+" "+L("मिनट","min","min")+" • +"+mt.marks_per_q+(mt.neg_mark?"/-"+mt.neg_mark:"")+
     (isAdmin()&&mt.status!=="published"?" • "+L("मसौदा","Draft","Draft"):"")+'</span>'+
     (st?'<span class="done-badge">'+ic("check")+" "+L("दिया हुआ","Attempted","Attempted")+" • "+L("सबसे अच्छा","Best","Best")+" "+st.best+"%</span>":"")+'</span>'+
     (isAdmin()?'<button class="btn btn-ghost sm" data-act="edit-test" data-id="'+mt.id+'">'+t("edit")+'</button>':"")+
@@ -1390,7 +1438,9 @@ function sectionHTML(id){
   const topics=orderedTopics(id);
   const meta=sectionMeta(s);
   const secTests=sortChapterOrder(testsOfSection(id));
+  const totalQ=sectionQCount(id);
   const pubQ=sectionPublishedQCount(id);
+  const secAtts=mine.attempts.filter(a=>a.section_name===s.name);
   const parent=s.parent_id?sectionById(s.parent_id):null;
   let h=breadcrumb(parent
     ?[{label:t("home"),act:"nav",v:"home"},{label:t("exams"),act:"nav",v:"exams"},{label:parent.name,act:"open-category",id:parent.id},{label:s.name}]
@@ -1398,11 +1448,11 @@ function sectionHTML(id){
     '<div class="section-hero '+meta.cls+'"><span class="section-ic">'+ic(meta.icon)+'</span>'+
     '<div class="section-hero-main"><h2>'+esc(sectionLabel(s.name))+"</h2><p>"+
     (s.kind==="foundation"?L("मूल बातों से शुरुआत — विषय अनुसार नींव का अभ्यास","Start with the basics — subject-wise foundation practice","Basics से शुरुआत — subject-wise foundation practice"):(secTests.some(x=>x.test_type==="pyq")?L("पूरे मॉक, पिछले प्रश्नपत्र और विषय अनुसार अभ्यास","Full mocks, PYQs & subject-wise practice","Full mocks, PYQs & subject-wise practice"):L("मॉक परीक्षण और विषय अनुसार अभ्यास","Mock tests & subject-wise practice","Mock tests & subject-wise practice")))+"</p>"+
-    '<div class="meta"><span class="chip chip-light">'+topics.length+" "+t("subjects")+'</span>'+
-    '<span class="chip chip-light">'+sectionQCount(id)+" "+t("questions")+'</span>'+
-    (secTests.length?'<span class="chip chip-light">'+secTests.length+" "+t("tests")+'</span>':"")+
-    (mine.attempts.some(a=>a.section_name===s.name)?'<span class="chip chip-light">'+L("औसत स्कोर","Avg score","Avg score")+" "+prepPct(s.name)+"% ("+mine.attempts.filter(a=>a.section_name===s.name).length+" "+L("परीक्षण","test(s)","test")+")</span>":"")+'</div></div></div>';
-  if(pubQ>0||(isAdmin()&&sectionQCount(id)>0))
+    '<div class="meta"><span class="chip chip-light">'+qty(topics.length,"विषय","Subject","Subjects")+'</span>'+
+    '<span class="chip chip-light">'+(isAdmin()&&totalQ!==pubQ?pubQ+"/"+totalQ+" "+t("questions"):qty(pubQ,"सवाल","Question","Questions"))+'</span>'+
+    (secTests.length?'<span class="chip chip-light">'+qty(secTests.length,"परीक्षण","Test","Tests")+'</span>':"")+
+    (secAtts.length?'<span class="chip chip-light">'+L("औसत स्कोर","Avg score","Avg score")+" "+prepPct(s.name)+"% ("+qty(secAtts.length,"परीक्षण","test","tests")+")</span>":"")+'</div></div></div>';
+  if(pubQ>0||(isAdmin()&&totalQ>0))
     h+='<button class="btn btn-accent block btn-lg" style="margin-top:16px" data-act="start-setup" data-id="'+id+'" data-topic="">'+ic("play")+" "+L("अपना मॉक परीक्षण शुरू करें","Start Custom Mock Test","Start Custom Mock Test")+'</button>';
   /* 1) Subjects first — what to study, in study order, honest counts. */
   h+=secHead(L("विषय","Subjects","विषय"),
@@ -1418,7 +1468,7 @@ function sectionHTML(id){
       return '<div class="topic-card '+tMeta.cls+(pubN?"":" tile-empty")+'" style="--i:'+i+'"><button class="topic-main" data-act="open-topic" data-id="'+tp.id+'">'+
         '<span class="subject-ic">'+ic(tMeta.icon)+'</span><span class="topic-text"><b>'+esc(subjectLabel(tp.name))+"</b><span>"+
         (isAdmin()&&n!==pubN?pubN+" "+L("प्रकाशित","published","published")+" / "+n+" "+L("कुल","total","total")
-          :pubN?pubN+" "+t("questionsReady")+(tpTests?" • "+tpTests+" "+t("tests"):"")
+          :pubN?qty(pubN,"सवाल तैयार","question ready","questions ready")+(tpTests?" • "+qty(tpTests,"परीक्षण","Test","Tests"):"")
           :t("testsComingSoon"))+'</span></span></button>'+
         '<div class="topic-actions">'+
         (isAdmin()?'<button class="btn btn-danger sm" data-act="del-topic" data-id="'+tp.id+'">'+t("del")+'</button>':"")+"</div></div>";
@@ -1430,12 +1480,13 @@ function sectionHTML(id){
     if(sectionEraFilter!=="all")shown=shown.filter(mt=>{const e=eraOfTest(mt);return e&&e.key===sectionEraFilter;});
     if(sectionSearch)shown=shown.filter(mt=>{const e=eraOfTest(mt);
       return normalizeText(mt.title+" "+(e?e.hi+" "+e.en:"")).includes(normalizeText(sectionSearch));});
+    const secCountChip=shown.length===secTests.length?qty(secTests.length,"परीक्षण","Test","Tests"):shown.length+" / "+qty(secTests.length,"परीक्षण","Test","Tests");
     h+=secHead(testsHeading(secTests,true),
       secTests.some(mt=>eraOfTest(mt))
         ?L("अध्याय क्रम में, काल अनुसार समूह — प्राचीन → मध्यकालीन → आधुनिक → विश्व","In chapter order, grouped by era — Ancient → Medieval → Modern → World","Chapter क्रम में, era अनुसार group — Ancient → Medieval → Modern → World")
         :L("तैयार परीक्षण, क्रम से","Ready tests, in order","तैयार tests, क्रम से"),
       (isAdmin()?'<button class="btn btn-ghost sm" data-act="add-test" data-id="'+id+'">'+ic("plus")+" "+L("परीक्षण / पिछले प्रश्नपत्र जोड़ें","Add Test / PYQ","Add Test / PYQ")+"</button>"
-        :'<span class="chip chip-accent">'+shown.length+" / "+secTests.length+" "+t("tests")+"</span>"));
+        :'<span class="chip chip-accent">'+secCountChip+"</span>"));
     if(secTests.length){
       h+=eraFilterChips(secTests,sectionEraFilter,"section-era");
       if(secTests.length>6)
@@ -1478,8 +1529,8 @@ function topicHTML(id){
     ?[{label:t("exams"),act:"nav",v:"exams"},{label:parent.name,act:"open-category",id:parent.id},{label:s.name,act:"open-section",id:s.id},{label:subjectLabel(tp.name)}]
     :[{label:t("home"),act:"nav",v:"home"},{label:s?sectionLabel(s.name):t("exams"),act:s?"open-section":"nav",id:s?s.id:null,v:s?null:"exams"},{label:subjectLabel(tp.name)}])+
     '<div class="topic-hero '+meta.cls+'"><span class="subject-ic lg">'+ic(meta.icon)+'</span><div><h2>'+esc(subjectLabel(tp.name))+"</h2>"+
-    '<p>'+esc(s?sectionLabel(s.name):"")+" • "+(isAdmin()?pubN+" "+L("प्रकाशित","published","published")+" / "+allQs.length+" "+L("कुल","total","total"):allQs.length+" "+t("questions"))+
-    (hasChapters?" • "+chapters.length+" "+L("अध्याय","chapters","chapters"):"")+'</p></div></div>';
+    '<p>'+esc(s?sectionLabel(s.name):"")+" • "+(isAdmin()&&allQs.length!==pubN?pubN+" "+L("प्रकाशित","published","published")+" / "+allQs.length+" "+L("कुल","total","total"):qty(allQs.length,"सवाल","Question","Questions"))+
+    (hasChapters?" • "+qty(chapters.length,"अध्याय","chapter","chapters"):"")+'</p></div></div>';
   if(pubN||(isAdmin()&&allQs.length))
     h+='<button class="btn btn-accent block" style="margin-top:16px" data-act="start-setup" data-id="'+tp.section_id+'" data-topic="'+id+'">'+ic("play")+" "+L("मॉक परीक्षण शुरू करें","Start Mock Test","Start Mock Test")+'</button>';
   if(isAdmin())
@@ -1487,7 +1538,7 @@ function topicHTML(id){
        '<button class="btn btn-ghost" style="flex:1" data-act="import" data-id="'+id+'">'+ic("download")+" "+L("एक साथ आयात","Bulk Import","Bulk Import")+'</button></div>';
   h+=secHead(t("questions"),
     hasChapters?L("अध्याय क्रम में — अध्याय चुनकर सिर्फ़ उसी के सवाल देखिए","In chapter order — pick a chapter to see only its questions","Chapter क्रम में — chapter चुनकर सिर्फ़ उसी के questions देखिए"):"",
-    '<span class="chip chip-accent">'+qs.length+" "+t("questions")+"</span>");
+    '<span class="chip chip-accent">'+qty(qs.length,"सवाल","Question","Questions")+"</span>");
   if(!allQs.length)
     h+='<div class="empty">'+emptyArt("note")+'<b>'+L("अभी कोई सवाल नहीं है","No questions yet","अभी कोई सवाल नहीं है")+'</b><span>'+(isAdmin()?L("सवाल एक-एक करके जोड़िए या एक साथ आयात कीजिए।","Add questions one by one or bulk import them.","सवाल एक-एक करके जोड़िए या bulk import कीजिए।"):L("सामग्री जल्द यहाँ दिखेगी।","Content will appear here soon.","Content जल्द यहाँ दिखेगा।"))+'</span></div>';
   else{
@@ -1508,7 +1559,7 @@ function topicHTML(id){
           lastTag=tag;
           const era=eraOfChapter(chapterNoOf(tag));
           h+='<div class="era-head era-'+(era?era.key:"other")+'"><div class="era-main"><b>'+esc(tag||L("अन्य सवाल","Other questions","Other questions"))+"</b>"+
-            (era?'<span>'+esc(eraLabel(era))+"</span>":"")+'</div><span class="chip chip-accent">'+byTag.get(tag).length+" "+t("questions")+"</span></div>";
+            (era?'<span>'+esc(eraLabel(era))+"</span>":"")+'</div><span class="chip chip-accent">'+qty(byTag.get(tag).length,"सवाल","Question","Questions")+"</span></div>";
         }
         h+=questionItem(q,idx++);
       }
@@ -1517,7 +1568,7 @@ function topicHTML(id){
       h+='<div class="list" id="qList">'+shown.map((q,i)=>questionItem(q,i)).join("")+"</div>";
     }
     if(qs.length>topicQShown)
-      h+='<button class="btn btn-ghost block" style="margin-top:12px" data-act="q-more">'+L("और सवाल दिखाएँ","Show more questions","और questions दिखाएँ")+" ("+topicQShown+"/"+qs.length+")</button>";
+      h+='<button class="btn btn-ghost block" style="margin-top:12px" data-act="q-more">'+L("और सवाल दिखाएँ","Show more questions","और questions दिखाएँ")+" ("+shown.length+"/"+qs.length+")</button>";
   }
   return h;
 }
@@ -1556,7 +1607,7 @@ function trendChartSVG(attempts){
   const w=320,h=110,pad=18;
   const step=(w-pad*2)/(pts.length-1);
   const coords=pts.map((a,i)=>{
-    const pct=Math.max(0,Math.min(100,a.score_pct||0));
+    const pct=attemptScore(a).pct;
     const x=Math.round(pad+i*step);
     const y=Math.round(h-pad-(pct/100)*(h-pad*2));
     return {x,y,pct};
@@ -1579,7 +1630,7 @@ function historyHTML(){
   if(!mine.attempts.length)return h+'<div class="empty" style="margin-top:18px">'+emptyArt("history")+'<b>'+L("अभी कोई परीक्षण नहीं दिया है","No tests taken yet","अभी कोई test नहीं दिया है")+'</b><span>'+L("पहला मॉक परीक्षण होम से शुरू कीजिए — परिणाम और विश्लेषण यहाँ दिखेगा।","Start your first mock test from Home — result and analysis will appear here.","पहला mock test Home से शुरू कीजिए — result और analysis यहाँ दिखेगा।")+'</span></div>';
   const totalQs=questionsSolved(mine.attempts);
   const avgAcc=weightedAccuracy(mine.attempts);
-  const bestPct=Math.max(...mine.attempts.map(a=>a.score_pct||0));
+  const bestPct=Math.max(...mine.attempts.map(a=>attemptScore(a).pct));
   h+='<div class="prep-grid" style="margin-bottom:16px">'+
     '<div class="prep-card"><b class="prep-navy">'+mine.attempts.length+'</b><span>'+t("testsGiven")+'</span></div>'+
     '<div class="prep-card"><b class="prep-navy">'+avgAcc+'%</b><span>'+t("avgAccuracy")+'</span></div>'+
@@ -1589,7 +1640,7 @@ function historyHTML(){
   // subject-wise performance sorted weakest first
   const topicEntries=subjectPerformance(mine.attempts);
   h+='<div class="qcard perf-card" style="margin-bottom:16px"><h3>'+ic("chart")+" "+L("विषय प्रदर्शन (सबसे कमज़ोर पहले)","Subject Performance (Weakest First)","Subject Performance (सबसे कमज़ोर पहले)")+'</h3>'+
-    topicEntries.map(t=>'<div style="margin-top:12px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(t.k)+'</b> <span class="muted small">('+t.n+(t.n===1?" "+L("परीक्षण)","test)","test)"):" "+L("परीक्षण)","tests)","tests)"))+'</span></span><b>'+t.p+'%</b></div>'+
+    topicEntries.map(t=>'<div style="margin-top:12px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(t.k)+'</b> <span class="muted small">('+qty(t.n,"परीक्षण","test","tests")+')</span></span><b>'+t.p+'%</b></div>'+
       '<div class="progress"><i class="'+(t.p>=60?"bar-good":t.p>=40?"bar-mid":"bar-bad")+'" style="--w:'+t.p+'%"></i></div></div>').join("")+"</div>";
   const examNames=[...new Set(mine.attempts.map(a=>a.section_name).filter(Boolean))];
   if(examNames.length>1){
@@ -1601,7 +1652,7 @@ function historyHTML(){
   return h+'<div class="sec-head" style="margin-top:10px"><h2>'+t("pastAttempts")+' ('+shown.length+')</h2></div><div class="list">'+shown.map(attemptItem).join("")+"</div>";
 }
 function bookmarksHTML(){
-  const qs=visibleQuestions().filter(q=>mine.bookmarks.includes(q.id));
+  const qs=visibleBookmarkedQuestions();
   let h='<div class="page-head"><span class="page-ic">'+ic("bookmark")+'</span><div><h2>'+t("bookmarks")+'</h2><p>'+L("तुरंत दोहराव के लिए बचाए हुए सवाल।","Saved questions for quick revision.","तुरंत revision के लिए बचाए हुए सवाल।")+'</p></div></div>';
   if(qs.length)h+='<button class="btn btn-accent block" data-act="start-bookmarks" style="margin-bottom:16px">'+ic("play")+" "+L("बुकमार्क सवालों का अभ्यास करें","Practice Bookmarked Questions","Practice Bookmarked Questions")+'</button>';
   return h+(qs.length?'<div class="list">'+qs.map((q,i)=>questionItem(q,i)).join("")+"</div>"
@@ -1630,7 +1681,7 @@ function mistakesHTML(){
   const items=computeMistakes(mine.attempts,visibleQuestions());
   let h='<div class="page-head"><span class="page-ic">'+ic("note")+'</span><div><h2>'+t("mistakesCopy")+'</h2><p>'+L("गलत हुए सवाल यहाँ जमा होते हैं — दोहराव में सही करने पर वे अपने-आप हट जाएँगे।","Wrong questions collect here — answer them right in revision and they clear automatically.","गलत हुए सवाल यहाँ जमा होते हैं — revision में सही करने पर वे अपने-आप clear हो जाएँगे।")+'</p></div></div>';
   if(!items.length)return h+'<div class="empty">'+emptyArt("note")+'<b>'+L("अभी कोई गलत सवाल नहीं है","No mistakes yet","अभी कोई गलत सवाल नहीं है")+'</b><span>'+L("मॉक परीक्षण देने के बाद गलत हुए सवाल अपने-आप यहाँ आ जाएँगे, फिर आप उनका दोहराव कर सकेंगे।","After a mock test, wrong questions will appear here automatically for revision.","Mock test देने के बाद गलत हुए सवाल अपने-आप यहाँ आ जाएँगे, फिर आप उनका revision कर सकेंगे।")+'</span><button class="btn btn-accent" style="margin-top:16px" data-act="nav" data-v="exams">'+L("परीक्षाएँ देखिए","Browse Exams","Browse Exams")+'</button></div>';
-  h+='<button class="btn btn-accent block" data-act="start-wrong" style="margin-bottom:16px">'+ic("play")+" "+L("सभी ","Revise All ","Revise All ")+items.length+" "+L("गलतियों का दोहराव करें","Mistakes","Mistakes")+'</button>';
+  h+='<button class="btn btn-accent block" data-act="start-wrong" style="margin-bottom:16px">'+ic("play")+" "+L("सभी ","Revise All ","Revise All ")+items.length+" "+L("गलतियों का दोहराव करें",items.length===1?"Mistake":"Mistakes",items.length===1?"Mistake":"Mistakes")+'</button>';
   h+='<div class="list">'+items.map((m,i)=>{
     const r=m.review,q=m.question;
     const bm=mine.bookmarks.includes(q.id);
@@ -1736,7 +1787,9 @@ function reviewHTML(review){
 }
 function resultHTML(a){
   if(!a)return homeHTML();
-  const pct=a.score_pct||0;
+  const sc=attemptScore(a);
+  const pct=sc.pct;
+  const acc=attemptAccuracy(a);
   const verdict=pct>=80?L("बहुत बढ़िया!","Excellent!","बहुत बढ़िया!"):pct>=60?L("अच्छा है!","Very Good!","अच्छा है!"):pct>=40?L("अच्छा, आगे बढ़ते रहो","Good, keep going","अच्छा, आगे बढ़ते रहो"):L("अभ्यास जारी रखो","Keep Practicing","अभ्यास जारी रखो");
   const sub=pct>=80?L("आपने परीक्षण सफलतापूर्वक पूरा किया।","You have successfully completed the test.","आपने test सफलतापूर्वक पूरा किया।"):pct>=40?L("गलतियों की कॉपी से दोहराव करो, स्कोर और बढ़ेगा।","Revise from the Mistake Notebook and your score will rise.","गलतियों की Copy से revision करो, score और बढ़ेगा।"):L("हर परीक्षण सीख देता है — गलत सवाल फिर से अभ्यास करो।","Every test teaches something — practice the wrong questions again.","हर test सीख देता है — गलत सवाल फिर से practice करो।");
   // subject-wise bars from real review data (topic tag when present)
@@ -1747,6 +1800,10 @@ function resultHTML(a){
     groups[k]=groups[k]||{n:0,c:0};groups[k].n++;if(r.picked===r.answer)groups[k].c++;
   }
   const bars=Object.entries(groups).map(([k,v])=>({k,p:Math.round(v.c/v.n*100)}));
+  const revWrong=indexedRev.filter(r=>r.picked>=0&&r.picked!==r.answer).length;
+  const revCorrect=indexedRev.filter(r=>r.picked===r.answer).length;
+  const revSkipped=indexedRev.filter(r=>r.picked<0).length;
+  const revBm=indexedRev.filter(r=>r.questionId&&mine.bookmarks.includes(r.questionId)).length;
   const filteredRev=indexedRev.filter(r=>{
     if(reviewFilter==="wrong")return r.picked>=0&&r.picked!==r.answer;
     if(reviewFilter==="correct")return r.picked===r.answer;
@@ -1758,20 +1815,20 @@ function resultHTML(a){
     "<h2>"+L("परिणाम","Result","Result")+"</h2><p><b>"+verdict+"</b> "+sub+"</p>"+
     '<p class="result-exam">'+esc(a.section_name)+" • "+esc(a.topic_name)+"</p>"+
     '<div class="result-tiles">'+
-    '<div><span>'+t("score")+'</span><b>'+(a.marks!=null?a.marks:a.correct)+"/"+(a.max_marks||a.total)+"</b></div>"+
-    '<div><span>'+t("accuracy")+'</span><b>'+(a.accuracy!=null?a.accuracy:pct)+"%</b></div>"+
-    '<div><span>'+t("mistakes")+'</span><b>'+a.wrong+"</b></div></div>"+
+    '<div><span>'+t("score")+'</span><b>'+sc.marks+"/"+sc.maxMarks+"</b></div>"+
+    '<div><span>'+t("accuracy")+'</span><b>'+acc+"%</b></div>"+
+    '<div><span>'+t("mistakes")+'</span><b>'+sc.wrong+"</b></div></div>"+
     '<button class="btn btn-primary block btn-lg" data-act="scroll-analysis">'+L("विस्तृत विश्लेषण देखें","View Detailed Analysis","View Detailed Analysis")+'</button>'+
     '<div class="result-stats">'+
-    '<div><span class="rs-ic rs-good">'+ic("check")+'</span><b data-count="'+a.correct+'">'+a.correct+'</b><span>'+t("correct")+'</span></div>'+
-    '<div><span class="rs-ic rs-bad">'+ic("x")+'</span><b data-count="'+a.wrong+'">'+a.wrong+'</b><span>'+t("wrong")+'</span></div>'+
-    '<div><span class="rs-ic rs-mid">'+ic("flag")+'</span><b data-count="'+a.skipped+'">'+a.skipped+'</b><span>'+t("skipped")+'</span></div>'+
+    '<div><span class="rs-ic rs-good">'+ic("check")+'</span><b data-count="'+sc.correct+'">'+sc.correct+'</b><span>'+t("correct")+'</span></div>'+
+    '<div><span class="rs-ic rs-bad">'+ic("x")+'</span><b data-count="'+sc.wrong+'">'+sc.wrong+'</b><span>'+t("wrong")+'</span></div>'+
+    '<div><span class="rs-ic rs-mid">'+ic("flag")+'</span><b data-count="'+sc.skipped+'">'+sc.skipped+'</b><span>'+t("skipped")+'</span></div>'+
     '<div><span class="rs-ic rs-time">'+ic("clock")+'</span><b>'+fmtTime(a.time_sec||0)+'</b><span>'+t("timeTaken")+'</span></div></div>'+
     '<div class="result-chips">'+
-    (a.total?'<span class="chip">'+ic("zap")+" "+L("औसत","Avg","Avg")+" "+Math.round((a.time_sec||0)/a.total)+L(" सेकंड/सवाल","s/question","s/question")+"</span>":"")+
+    (sc.total?'<span class="chip">'+ic("zap")+" "+L("औसत","Avg","Avg")+" "+Math.round((a.time_sec||0)/sc.total)+L(" सेकंड/सवाल","s/question","s/question")+"</span>":"")+
     '<span class="chip">'+ic("target")+" "+pct+"% "+t("score")+"</span>"+
     (a.neg_mark?'<span class="chip">+'+(a.marks_per_q||1)+" / -"+a.neg_mark+"</span>":"")+
-    (()=>{const prev=mine.attempts.find(x=>x.id!==a.id&&x.topic_name===a.topic_name);return prev?'<span class="chip">'+L("पिछला","Previous","Previous")+" "+(prev.score_pct||0)+"% → "+pct+"%</span>":"";})()+
+    (()=>{const prev=mine.attempts.find(x=>x.id!==a.id&&(x.test_id&&a.test_id?x.test_id===a.test_id:x.topic_name===a.topic_name));return prev?'<span class="chip">'+L("पिछला","Previous","Previous")+" "+attemptScore(prev).pct+"% → "+pct+"%</span>":"";})()+
     "</div></div>"+
     '<div class="qcard perf-card" id="analysisAnchor" style="margin-top:16px"><h3>'+ic("chart")+" "+L("विषय अनुसार प्रदर्शन","Subject-wise Performance","Subject-wise Performance")+'</h3>'+
     (bars.length?bars.map((b,i)=>'<div style="margin-top:13px"><div class="row"><span style="flex:1;min-width:0"><b>'+esc(b.k)+'</b></span><b>'+b.p+'%</b></div>'+
@@ -1779,10 +1836,10 @@ function resultHTML(a){
       :'<p class="muted small" style="margin-top:8px">'+L("इस प्रयास का विवरण उपलब्ध नहीं है।","No review data for this attempt.","इस attempt का review data उपलब्ध नहीं है।")+'</p>')+"</div>"+
     '<div class="row" style="margin-top:16px">'+
     '<button class="btn btn-ghost btn-lg" style="flex:1" data-act="nav" data-v="exams">'+L("दूसरा परीक्षण दें","Try Another Test","Try Another Test")+'</button>'+
-    (a.wrong?'<button class="btn btn-accent btn-lg" style="flex:1" data-act="start-wrong-attempt" data-id="'+esc(a.id||"")+'">'+ic("note")+" "+L("गलत सवाल फिर अभ्यास करें","Retry Incorrect","Retry Incorrect")+'</button>':"")+"</div>"+
+    (sc.wrong?'<button class="btn btn-accent btn-lg" style="flex:1" data-act="start-wrong-attempt" data-id="'+esc(a.id||"")+'">'+ic("note")+" "+L("गलत सवाल फिर अभ्यास करें","Retry Incorrect","Retry Incorrect")+'</button>':"")+"</div>"+
     "<div class='sec-head'><h2>"+L("विस्तृत हल","Detailed Solutions","विस्तृत हल")+"</h2></div>"+
     '<div class="chips-row" style="padding:2px 2px 6px">'+
-    [["all",t("all")+" ("+indexedRev.length+")"],["wrong",t("wrong")+" ("+a.wrong+")"],["correct",t("correct")+" ("+a.correct+")"],["skipped",t("skipped")+" ("+a.skipped+")"],["bookmarked",t("bookmarks")+" ("+indexedRev.filter(r=>r.questionId&&mine.bookmarks.includes(r.questionId)).length+")"]].map(([k,lb])=>
+    [["all",t("all")+" ("+indexedRev.length+")"],["wrong",t("wrong")+" ("+revWrong+")"],["correct",t("correct")+" ("+revCorrect+")"],["skipped",t("skipped")+" ("+revSkipped+")"],["bookmarked",t("bookmarks")+" ("+revBm+")"]].map(([k,lb])=>
       '<button class="filter-chip'+(reviewFilter===k?" on":"")+'" data-act="review-filter" data-f="'+k+'">'+lb+"</button>").join("")+"</div>"+
     (filteredRev.length?reviewHTML(filteredRev):'<div class="empty" style="margin-top:10px"><b>'+L("इस चुनाव में कोई सवाल नहीं","No questions in this filter","इस filter में कोई सवाल नहीं")+'</b><span>'+L("ऊपर दूसरा चुनाव आज़माइए।","Try another filter above.","ऊपर दूसरा filter आज़माइए।")+'</span></div>');
 }
@@ -2183,7 +2240,7 @@ function adminHTML(){
       }).join("")+"</div>";
     }
   }else if(adminTab==="attempts"){
-    h+=atts.length?'<div class="list" style="margin-top:14px">'+atts.slice(0,100).map(a=>'<div class="list-item"><span class="exam-ic sm">'+ic("history")+'</span><span class="attempt-main"><b>'+esc(a.section_name||"")+" • "+esc(a.topic_name||"")+'</b><span>'+esc(a.user_email||a.email||"")+" • "+(a.correct||0)+"/"+(a.total||0)+" • "+(a.score_pct||0)+"% • "+fmtTime(a.time_sec||0)+'</span></span></div>').join("")+"</div>"
+    h+=atts.length?'<div class="list" style="margin-top:14px">'+atts.slice(0,100).map(a=>{const sc=attemptScore(a);return '<div class="list-item"><span class="exam-ic sm">'+ic("history")+'</span><span class="attempt-main"><b>'+esc(a.section_name||"")+" • "+esc(a.topic_name||"")+'</b><span>'+esc(a.user_email||a.email||"")+" • "+sc.marks+"/"+sc.maxMarks+" • "+sc.pct+"% • "+fmtTime(a.time_sec||0)+'</span></span></div>';}).join("")+"</div>"
       :'<div class="empty" style="margin-top:14px">'+emptyArt("history")+'<b>'+L("अभी कोई प्रयास नहीं","No attempts yet","No attempts yet")+'</b><span>'+L("विद्यार्थियों के प्रयास यहाँ दिखेंगे।","Student attempts will appear here.","Student attempts यहाँ दिखेंगे।")+'</span></div>';
   }else if(adminTab==="audit"){
     const logs=adminData.auditLogs||[];
