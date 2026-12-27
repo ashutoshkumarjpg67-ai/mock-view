@@ -1579,7 +1579,7 @@ function resultHTML(a){
       :'<p class="muted small" style="margin-top:8px">'+L("इस प्रयास का विवरण उपलब्ध नहीं है।","No review data for this attempt.","इस attempt का review data उपलब्ध नहीं है।")+'</p>')+"</div>"+
     '<div class="row" style="margin-top:16px">'+
     '<button class="btn btn-ghost btn-lg" style="flex:1" data-act="nav" data-v="exams">'+L("दूसरा परीक्षण दें","Try Another Test","Try Another Test")+'</button>'+
-    (a.wrong?'<button class="btn btn-accent btn-lg" style="flex:1" data-act="nav" data-v="mistakes">'+ic("note")+" "+t("mistakesCopy")+'</button>':"")+"</div>"+
+    (a.wrong?'<button class="btn btn-accent btn-lg" style="flex:1" data-act="start-wrong">'+ic("note")+" "+L("गलत सवाल फिर अभ्यास करें","Retry Incorrect","Retry Incorrect")+'</button>':"")+"</div>"+
     "<div class='sec-head'><h2>"+L("विस्तृत हल","Detailed Solutions","विस्तृत हल")+"</h2></div>"+
     '<div class="chips-row" style="padding:2px 2px 6px">'+
     [["all",t("all")+" ("+indexedRev.length+")"],["wrong",t("wrong")+" ("+a.wrong+")"],["correct",t("correct")+" ("+a.correct+")"],["skipped",t("skipped")+" ("+a.skipped+")"],["bookmarked",t("bookmarks")+" ("+indexedRev.filter(r=>r.questionId&&mine.bookmarks.includes(r.questionId)).length+")"]].map(([k,lb])=>
@@ -1861,6 +1861,7 @@ function adminHTML(){
     ["workflow",L("कार्य-प्रवाह","Workflow","Workflow")+" ("+(qBySt.draft+qBySt.review+qBySt.approved)+")"],
     ["tests",t("tests")+" ("+tests.length+")"],
     ["reports",L("शिकायतें","Reports","Reports")+" ("+openReports.length+")"],
+    ["attempts",L("प्रयास","Attempts","Attempts")+" ("+atts.length+")"],
     ["audit",L("कार्य रिकॉर्ड","Audit Log","Audit Log")]
   ];
   let h='<div class="page-head"><span class="page-ic">'+ic("settings")+'</span><div><h2>'+t("adminPanel")+'</h2><p>'+L("सामग्री जाँच की प्रक्रिया, मॉक परीक्षण की व्यवस्था, शिकायतें और असल आँकड़े।","Content verification workflow, mock test config, reports & real analytics.","Content verification workflow, mock test config, reports और real analytics।")+'</p></div></div>';
@@ -1970,6 +1971,9 @@ function adminHTML(){
           "</div></div>";
       }).join("")+"</div>";
     }
+  }else if(adminTab==="attempts"){
+    h+=atts.length?'<div class="list" style="margin-top:14px">'+atts.slice(0,100).map(a=>'<div class="list-item"><span class="exam-ic sm">'+ic("history")+'</span><span class="attempt-main"><b>'+esc(a.section_name||"")+" • "+esc(a.topic_name||"")+'</b><span>'+esc(a.user_email||a.email||"")+" • "+(a.correct||0)+"/"+(a.total||0)+" • "+(a.score_pct||0)+"% • "+fmtTime(a.time_sec||0)+'</span></span></div>').join("")+"</div>"
+      :'<div class="empty" style="margin-top:14px">'+emptyArt("history")+'<b>'+L("अभी कोई प्रयास नहीं","No attempts yet","No attempts yet")+'</b><span>'+L("विद्यार्थियों के प्रयास यहाँ दिखेंगे।","Student attempts will appear here.","Student attempts यहाँ दिखेंगे।")+'</span></div>';
   }else if(adminTab==="audit"){
     const logs=adminData.auditLogs||[];
     if(!logs.length){

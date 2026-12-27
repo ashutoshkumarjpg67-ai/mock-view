@@ -1,8 +1,8 @@
 // Service worker — bump VERSION on every deploy.
-const VERSION = "v16";
+const VERSION = "v17";
 const SHELL = "shell-" + VERSION;
-const ASSETS = ["./", "index.html", "styles.css?v=16", "app.js?v=16", "config.js?v=16",
-                "content-history.js?v=16", "manifest.webmanifest", "icon.svg"];
+const ASSETS = ["./", "index.html", "styles.css?v=17", "app.js?v=17", "config.js?v=17",
+                "content-history.js?v=17", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
 });
