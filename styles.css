@@ -1962,3 +1962,46 @@ html[data-theme="dark"] .done-badge{color:#4ADE80}
 .side-user span{white-space:normal;overflow-wrap:anywhere;overflow:visible;text-overflow:clip}
 .modal{padding-top:56px}
 .modal h3{padding-right:8px}
+
+/* v5.9.6 urgent mobile CBT header fix: compact <=15% height, full-width 1-2 line title, 1-line meta, 1 compact controls row */
+.testbar-in{flex-direction:column;align-items:stretch;gap:4px;padding:5px 12px 5px}
+.testbar-main{width:100%;flex:1;min-width:0}
+.testbar-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;
+  text-overflow:ellipsis;white-space:normal;overflow-wrap:break-word;font-size:.84rem;line-height:1.18}
+.testbar-sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.71rem;line-height:1.2;margin-top:1px}
+.testbar-controls{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;width:100%;min-width:0}
+.testbar-controls .lang-pill{min-height:30px;height:30px;padding:0 9px;font-size:.76rem;border-radius:999px;flex:none}
+.testbar-controls .timer{min-height:30px;height:30px;padding:0 10px;font-size:.82rem;gap:5px;margin-right:auto;flex:none;
+  box-shadow:0 2px 8px rgba(0,0,0,.18)}
+.testbar-controls .timer .ic{width:14px;height:14px}
+.testbar-controls .flag-btn{min-height:30px;height:30px;padding:0 9px;font-size:.78rem;gap:4px;flex:none;
+  background:rgba(255,255,255,.10);border:1px solid rgba(255,255,255,.18);border-radius:999px}
+.testbar-controls .flag-btn .ic{width:14px;height:14px}
+.testbar-controls .flag-btn span{display:inline}
+.test-progress{height:3px}
+.palette-drawer{scroll-margin-top:100px}
+.qmeta-row{flex-wrap:nowrap;align-items:center;gap:6px;min-width:0}
+.qmeta-row .chip{flex:none;padding:4px 8px;font-size:.74rem;line-height:1.2}
+.qmeta-row .qmeta-tag{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qmeta-row .sp{min-width:0}
+.qmeta-row .iconbtn{width:34px;height:34px;min-width:34px;min-height:34px;flex:none}
+.qmeta-row .iconbtn .ic{width:17px;height:17px}
+@media(max-width:1023px){
+  .wrap.testwrap{padding:8px 12px calc(64px + env(safe-area-inset-bottom))}
+  .testwrap .qcard{padding:12px 14px 14px;border-radius:16px}
+  .testwrap .qtext{margin-top:8px!important;font-size:1.1rem;line-height:1.48}
+}
+@media(min-width:768px){
+  .testbar-in{flex-direction:row;align-items:center;gap:12px;padding:9px 20px}
+  .testbar-title{font-size:.98rem;line-height:1.25;-webkit-line-clamp:1}
+  .testbar-sub{font-size:.78rem;margin-top:2px}
+  .testbar-controls{width:auto;flex:none;gap:8px}
+  .testbar-controls .timer{margin-right:0;min-height:36px;height:36px;padding:0 12px;font-size:.9rem}
+  .testbar-controls .lang-pill,.testbar-controls .flag-btn{min-height:36px;height:36px;padding:0 11px;font-size:.86rem}
+  .qmeta-row .chip{padding:5px 10px;font-size:.8rem}
+  .qmeta-row .iconbtn{width:38px;height:38px;min-width:38px;min-height:38px}
+}
+@media(min-width:1024px){
+  .testbar-in{padding:9px 32px}
+}
+

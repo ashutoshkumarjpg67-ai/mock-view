@@ -2173,17 +2173,18 @@ function renderTest(){
   const bm=mine.bookmarks.includes(q.id);
   const langTag=lang==="hi"?"हिं":lang==="en"?"EN":"Bi";
   $("#app").innerHTML='<div class="testbar"><div class="testbar-in">'+
-    '<div class="testbar-main"><div class="testbar-title">'+esc(topicLabel(test.topicName))+"</div>"+
+    '<div class="testbar-main"><div class="testbar-title" title="'+esc(topicLabel(test.topicName))+'">'+esc(topicLabel(test.topicName))+"</div>"+
     '<div class="testbar-sub">'+esc(sectionLabel(test.sectionName))+(test.testType&&TEST_TYPES[test.testType]?" • "+esc(testTypeLabel(test.testType)):"")+" • "+answered+"/"+n+" "+t("answered")+" • "+(test.mode==="practice"?L("अभ्यास प्रकार","Practice Mode","Practice Mode"):L("परीक्षा प्रकार","Exam Mode","Exam Mode"))+"</div></div>"+
+    '<div class="testbar-controls">'+
     '<button class="lang-pill" data-act="cycle-lang" title="'+L("सवालों की भाषा बदलें","Switch question language","Switch question language")+" ("+esc(LANG_LABELS[lang])+')">'+langTag+"</button>"+
     '<div class="timer" id="timer">--:--</div>'+
     '<button class="flag-btn" data-act="exit-test" title="'+L("परीक्षण छोड़कर बाहर जाएँ — प्रगति सहेजी रहेगी","Exit test — progress is saved","Exit test — progress saved रहेगी")+'">'+ic("x")+"<span>"+L("बाहर","Exit","Exit")+"</span></button>"+
-    '<button class="flag-btn'+(test.marked[test.cur]?" on":"")+'" data-act="mark" title="'+L("बाद में देखने के लिए चिह्नित करें","Mark for review","Mark for review")+'">'+ic("flag")+"<span>"+L("चिह्न","Flag","Flag")+"</span></button></div>"+
+    '<button class="flag-btn'+(test.marked[test.cur]?" on":"")+'" data-act="mark" title="'+L("बाद में देखने के लिए चिह्नित करें","Mark for review","Mark for review")+'">'+ic("flag")+"<span>"+L("चिह्न","Flag","Flag")+"</span></button></div></div>"+
     '<div class="test-progress" role="progressbar" aria-valuenow="'+answered+'" aria-valuemin="0" aria-valuemax="'+n+'" aria-label="Answered"><i style="width:'+Math.round(answered/n*100)+'%"></i></div></div>'+
     '<div class="wrap testwrap">'+
-    '<div class="qcard"><div class="row" style="flex-wrap:wrap"><span class="chip chip-q">Q. '+(test.cur+1)+" / "+n+"</span>"+
+    '<div class="qcard"><div class="row qmeta-row"><span class="chip chip-q">Q. '+(test.cur+1)+" / "+n+"</span>"+
     '<span class="chip">+'+test.marksPerQ+(test.negMark?" / -"+test.negMark:"")+"</span>"+
-    (q.topic_tag?'<span class="chip chip-accent">'+esc(q.topic_tag)+"</span>":"")+
+    (q.topic_tag?'<span class="chip chip-accent qmeta-tag">'+esc(q.topic_tag)+"</span>":"")+
     '<div class="sp"></div>'+
     '<button class="iconbtn light bookmark-btn'+(bm?" on":"")+'" data-act="bookmark" data-id="'+q.id+'" aria-label="'+L("सवाल बुकमार्क करें","Bookmark question","Bookmark question")+'">'+ic("bookmark")+"</button>"+
     '<button class="iconbtn light" data-act="report" data-id="'+q.id+'" aria-label="'+L("इस सवाल की शिकायत करें","Report issue with this question","Report issue with this question")+'">'+ic("flag")+"</button></div>"+
