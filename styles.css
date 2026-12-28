@@ -1891,8 +1891,6 @@ select#tsMode{white-space:normal;text-overflow:clip}
    allow the full chapter name (सिंधु घाटी सभ्यता, वैदिक काल…) to wrap. */
 .attempt-main b{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;overflow-wrap:break-word}
 .attempt-main span{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.4}
-.testbar-title{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3;overflow-wrap:break-word}
-.testbar-sub{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35}
 .hero-feat{white-space:normal;overflow-wrap:break-word;line-height:1.45}
 .admit-row b{white-space:normal;overflow-wrap:break-word;text-align:right}
 .resume-main span{white-space:normal;overflow-wrap:break-word;line-height:1.4}
@@ -2232,7 +2230,100 @@ html[lang="hi"] .qtext{font-size:1.22rem;line-height:1.72}
 }
 @media(prefers-reduced-motion:reduce){
   .sk,.opt.sel .opt-tick,.opt.right .opt-tick{animation:none!important}
-  .btn:active,.opt:active,.filter-chip:active,.home-cat-chip:active{transform:none!important}
+  .btn:active,.opt:active,.filter-chip:active,.home-cat-chip:active,.qrev-card:active,.era-m-row:active,.cat-compact:active{transform:none!important}
 }
+
+/* ===== v5.12.0 Architecture, Layout & UX Audit Fixes ===== */
+
+/* Home top search + compact Quick Revision strip (Mistakes + Bookmarks) */
+.home-search-top{margin-bottom:14px}
+@media(max-width:520px){
+  .goal-hero{padding:16px 15px}
+  .goal-hero .featured-logo{display:none}
+  .hero-cta-big .btn{white-space:nowrap}
+}
+.quick-rev-strip{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 4px}
+.qrev-card{display:flex;align-items:center;gap:10px;padding:11px 12px;min-height:58px;border-radius:16px;
+  border:1.5px solid var(--border);background:var(--surface);color:var(--text);text-align:left;cursor:pointer;
+  box-shadow:var(--shadow-xs,0 1px 3px rgba(20,33,61,.05));
+  transition:transform .12s cubic-bezier(.22,1,.36,1),border-color .15s}
+.qrev-card:active{transform:scale(.97)}
+.qrev-card .stat-ic{width:36px;height:36px;border-radius:11px;flex:none}
+.qrev-card .stat-ic .ic{width:18px;height:18px}
+.qrev-txt{flex:1;min-width:0}
+.qrev-txt b{display:block;font-size:.86rem;line-height:1.25;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qrev-txt span{display:block;font-size:.73rem;color:var(--text-secondary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qrev-badge{flex:none;min-width:24px;height:24px;padding:0 7px;border-radius:999px;font-size:.74rem;font-weight:850;
+  display:grid;place-items:center;font-variant-numeric:tabular-nums}
+.qrev-badge.red{background:var(--error-soft);color:var(--error-ink)}
+.qrev-badge.blue{background:var(--accent-soft-blue);color:var(--accent-blue-ink,#1D4ED8)}
+.qrev-card>.ic{width:16px;height:16px;color:var(--text-faint,#94A3B8);flex:none}
+@media(max-width:359px){.quick-rev-strip{grid-template-columns:1fr}}
+
+/* Exams: Compact 2-col Upcoming Categories grid (no giant empty cards) */
+.cat-compact-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:2px 0 8px}
+@media(min-width:720px){.cat-compact-grid{grid-template-columns:repeat(4,1fr)}}
+.cat-compact{display:flex;align-items:center;gap:10px;padding:11px 12px;min-height:58px;border-radius:15px;
+  border:1.5px solid var(--border);background:var(--surface);color:var(--text);text-align:left;cursor:pointer;
+  transition:transform .12s cubic-bezier(.22,1,.36,1),border-color .15s}
+.cat-compact:active{transform:scale(.97)}
+@media(hover:hover){.cat-compact:hover{border-color:#2563EB}}
+.cc-main{flex:1;min-width:0}
+.cc-main b{display:block;font-size:.9rem;line-height:1.25;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cc-main span{display:block;font-size:.73rem;color:var(--text-secondary);margin-top:2px}
+
+/* Practice: Sleek single-row Search + collapsible Filters drawer */
+.lib-search-row{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;margin:2px 0 12px}
+.lib-search-row .searchbar{flex:1 1 200px;margin:0}
+.lib-filters{flex:0 0 auto;max-width:100%}
+.lib-filters[open]{flex:1 1 100%}
+.lib-filter-btn{list-style:none;display:inline-flex;align-items:center;gap:6px;min-height:46px;padding:0 13px;
+  border-radius:14px;border:1.5px solid var(--border);background:var(--surface);color:var(--text);
+  font-size:.84rem;font-weight:800;cursor:pointer;user-select:none}
+.lib-filter-btn::-webkit-details-marker{display:none}
+.lib-filter-btn .ic{width:16px;height:16px;color:#2563EB}
+.lf-cnt{display:inline-grid;place-items:center;min-width:20px;height:20px;padding:0 5px;border-radius:999px;
+  background:#2563EB;color:#fff;font-style:normal;font-size:.72rem;font-weight:850}
+.lib-filter-panel{margin-top:8px;padding:12px;border-radius:16px;border:1px solid var(--border);
+  background:var(--surface-muted)}
+.lib-selects{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.lib-selects select{width:100%;min-height:42px}
+
+/* Result: Score-tier colored verdict heading (fixes green text on low score) */
+.result-hero h2.verdict-good{color:var(--success-ink,#15803D)}
+.result-hero h2.verdict-mid{color:#1D4ED8}
+.result-hero h2.verdict-bad{color:#DC2626}
+html[data-theme="dark"] .result-hero h2.verdict-good{color:#4ADE80}
+html[data-theme="dark"] .result-hero h2.verdict-mid{color:#60A5FA}
+html[data-theme="dark"] .result-hero h2.verdict-bad{color:#F87171}
+
+/* CBT: qstrip right-edge horizontal scroll fade cue + Palette Drawer Submit footer */
+.qstrip-wrap{position:relative;flex:1;min-width:0;overflow:hidden}
+.qstrip-wrap::after{content:"";position:absolute;top:0;right:0;bottom:0;width:24px;pointer-events:none;
+  background:linear-gradient(90deg,transparent,var(--surface))}
+.qstrip{padding-right:22px}
+.drawer-foot{margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
+
+/* Analysis: History Era Mastery interactive progress tracker */
+.era-mastery-list{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.era-m-row{width:100%;padding:10px 12px;border-radius:13px;border:1.5px solid var(--border);
+  background:var(--surface-muted);color:var(--text);text-align:left;cursor:pointer;
+  transition:transform .12s cubic-bezier(.22,1,.36,1),border-color .15s}
+.era-m-row:active{transform:scale(.98)}
+@media(hover:hover){.era-m-row:hover{border-color:#2563EB}}
+.era-m-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap}
+.era-m-name{font-size:.88rem;color:var(--text)}
+.era-m-meta{font-size:.76rem;font-weight:750;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.era-m-row .progress{height:7px}
+.era-bar-ancient{background:#D97706}
+.era-bar-medieval{background:#7C3AED}
+.era-bar-modern{background:#2563EB}
+.era-bar-world{background:#16A34A}
+.era-bar-special{background:#14213D}
+html[data-theme="dark"] .era-bar-special{background:#60A5FA}
+
+/* Profile: Compact inline subtitle inside menu rows */
+.menu-sub{display:block;font-size:.75rem;font-weight:500;color:var(--text-secondary);margin-top:2px;line-height:1.35}
+
 
 
